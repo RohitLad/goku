@@ -46,7 +46,7 @@ curl -fsSL https://raw.githubusercontent.com/RohitLad/goku/main/install.sh | sud
 
 What `goku install` then does on the server:
 
-- apt-installs git, curl, openssh-client, Caddy, cron, tar, xz, sqlite3, and CA certificates
+- apt-installs git, curl, openssh-client, Caddy, cron, tar, xz, unzip, sqlite3, and CA certificates
 - downloads and installs Go and Node if missing, and tries to install bun (optional)
 - creates `/srv/goku` and a default `/srv/goku/goku.toml` with a random admin password (printed once)
 - installs `/usr/local/bin/goku`, `goku.service` (the web UI/API), `goku-app@.service` (app processes), `/etc/cron.d/goku` (scheduler), and the Caddy import line

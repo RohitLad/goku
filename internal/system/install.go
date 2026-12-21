@@ -97,6 +97,7 @@ func installPackages(ctx context.Context, log func(string)) error {
 		{"cron", "cron"},
 		{"tar", "tar"},
 		{"xz", "xz-utils"},
+		{"unzip", "unzip"},
 		{"sqlite3", "sqlite3"},
 	}
 	var missing []string
