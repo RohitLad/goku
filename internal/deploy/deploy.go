@@ -64,6 +64,11 @@ func (d *Deployer) Deploy(ctx context.Context, name string) (release string, err
 	if err := d.ensureDirs(app); err != nil {
 		return "", err
 	}
+	if strings.HasPrefix(app.Repo, "git@") || strings.HasPrefix(app.Repo, "ssh://") {
+		if err := system.EnsureGitHubKnownHosts(ctx); err != nil {
+			d.logf("Warning: could not add GitHub SSH host keys: %v", err)
+		}
+	}
 	d.logf("Deploying %s (%s @ %s)", name, app.Repo, app.Branch)
 	commit, err := d.syncRepo(ctx, app)
 	if err != nil {
@@ -148,7 +153,7 @@ func (d *Deployer) syncRepo(ctx context.Context, app *config.App) (string, error
 		if err := os.MkdirAll(filepath.Dir(repoDir), 0o755); err != nil {
 			return "", err
 		}
-		if err := d.run(ctx, d.Cfg.Root, nil, "git", "clone", "--branch", app.Branch, app.Repo, repoDir); err != nil {
+		if err := d.run(ctx, d.Cfg.Root, gitEnv(), "git", "clone", "--branch", app.Branch, app.Repo, repoDir); err != nil {
 			return "", fmt.Errorf("clone: %w", err)
 		}
 	} else if err != nil {
@@ -158,7 +163,7 @@ func (d *Deployer) syncRepo(ctx context.Context, app *config.App) (string, error
 		if err := d.run(ctx, repoDir, nil, "git", "remote", "set-url", "origin", app.Repo); err != nil {
 			_ = d.run(ctx, repoDir, nil, "git", "remote", "add", "origin", app.Repo)
 		}
-		if err := d.run(ctx, repoDir, nil, "git", "fetch", "--prune", "origin", app.Branch); err != nil {
+		if err := d.run(ctx, repoDir, gitEnv(), "git", "fetch", "--prune", "origin", app.Branch); err != nil {
 			return "", fmt.Errorf("fetch: %w", err)
 		}
 		if err := d.run(ctx, repoDir, nil, "git", "checkout", "-q", "-B", app.Branch, "FETCH_HEAD"); err != nil {
@@ -299,6 +304,15 @@ func (d *Deployer) buildGo(ctx context.Context, app *config.App, release string)
 	}
 
 	return nil
+}
+
+func gitEnv() []string {
+	env := os.Environ()
+	if os.Getenv("GIT_SSH_COMMAND") == "" && os.Getenv("GIT_SSH") == "" {
+		env = append(env, "GIT_SSH_COMMAND=ssh -o StrictHostKeyChecking=accept-new")
+	}
+
+	return env
 }
 
 func (d *Deployer) buildEnv() []string {

@@ -61,7 +61,7 @@ On Linux, CLI commands that manage the server (`install`, `update`, `add`, `list
 
 To update an existing install, run `sudo goku update` (defaults to `main`) or `sudo goku update <tag>`. It downloads the source on the server, rebuilds the binary, replaces `/usr/local/bin/goku`, and runs the idempotent `goku install` to sync systemd units and restart Goku. Re-running `install.sh` still works for a fresh install.
 
-For private repositories, add an SSH deploy key to the server's root account (Goku clones and builds as root) and make sure GitHub is in root's `known_hosts`, or use an HTTPS URL with a token.
+For private repositories, add an SSH deploy key to the server's root account (Goku clones and builds as root), or use an HTTPS URL with a token. `goku install` and deploy automatically add GitHub's published host keys to `/root/.ssh/known_hosts`, and git falls back to `StrictHostKeyChecking=accept-new`.
 
 ## Security and existing servers
 

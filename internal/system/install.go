@@ -38,6 +38,10 @@ func Install(ctx context.Context, cfg *config.Config, configPath string, log fun
 	if err := installPackages(ctx, log); err != nil {
 		return err
 	}
+	log("Ensuring GitHub SSH host keys")
+	if err := EnsureGitHubKnownHosts(ctx); err != nil {
+		log("Warning: could not add GitHub SSH host keys: " + err.Error())
+	}
 	if err := installGo(ctx, cfg, log); err != nil {
 		return err
 	}
@@ -312,6 +316,7 @@ Wants=network-online.target
 
 [Service]
 WorkingDirectory=%s
+Environment=HOME=/root
 Environment=GOKU_CONFIG=%s
 Environment=GOKU_ROOT=%s
 ExecStart=%s serve
