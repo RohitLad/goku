@@ -384,7 +384,7 @@ function openModal({ title, body, footer = '', wide = false }) {
   const backdrop = document.createElement('div');
   backdrop.className = 'modal-backdrop';
   backdrop.innerHTML = `<div class="modal ${wide ? 'wide' : ''}">
-    <div class="modal-head"><h3>${esc(title)}</h3><button data-close>Close</button></div>
+    <div class="modal-head"><h3>${esc(title)}</h3></div>
     <div class="modal-body">${body}</div>
     ${footer ? `<div class="modal-foot">${footer}</div>` : ''}
   </div>`;
@@ -581,7 +581,7 @@ function openLogs(app) {
   const modal = openModal({
     title: `Logs · ${app.name}`,
     body: `<div class="tabs">${tabs}</div><pre class="logs" id="app-log">Loading…</pre>`,
-    footer: `<button data-close>Close</button><button id="reload-log">Refresh</button>`,
+    footer: `<button data-close>Close</button><button id="clear-log">Clear</button><button id="reload-log">Refresh</button>`,
     wide: true
   });
   const pre = $('#app-log', modal);
@@ -603,6 +603,16 @@ function openLogs(app) {
     });
   });
   $('#reload-log', modal).addEventListener('click', load);
+  $('#clear-log', modal).addEventListener('click', async () => {
+    if (!confirm(`Clear ${active} logs for ${app.name}?`)) return;
+    try {
+      await api(`/api/apps/${encodeURIComponent(app.name)}/logs?role=${encodeURIComponent(active)}`, { method: 'DELETE' });
+      toast(`Cleared ${active} logs`);
+      await load();
+    } catch (err) {
+      toast(err.message, true);
+    }
+  });
   load();
 }
 

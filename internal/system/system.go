@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/RohitLad/goku/internal/config"
 )
@@ -387,6 +388,9 @@ func AppLogs(ctx context.Context, cfg *config.Config, name, role string, lines i
 	switch role {
 	case config.ServiceWeb, config.ServiceQueue, config.ServiceSSR:
 		args := []string{"-u", UnitName(name, role), "-n", strconv.Itoa(lines), "--no-pager", "-q", "-o", "cat"}
+		if since := logClearSince(cfg, name, role); since != "" {
+			args = append(args, "--since", since)
+		}
 		cmd := exec.CommandContext(ctx, "journalctl", args...)
 		out, err := cmd.CombinedOutput()
 		if err != nil && len(out) == 0 {
@@ -398,6 +402,96 @@ func AppLogs(ctx context.Context, cfg *config.Config, name, role string, lines i
 	default:
 		return "", fmt.Errorf("unknown log role %q", role)
 	}
+}
+
+// ClearAppLogs hides/removes existing logs for an app role.
+func ClearAppLogs(cfg *config.Config, name, role string) error {
+	switch role {
+	case config.ServiceWeb, config.ServiceQueue, config.ServiceSSR:
+		dir := filepath.Join(cfg.Root, ".logs-cleared")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
+		path := logClearMarkerPath(cfg, name, role)
+		tmp, err := os.CreateTemp(dir, ".marker-*")
+		if err != nil {
+			return err
+		}
+		tmpName := tmp.Name()
+		defer os.Remove(tmpName)
+		if err := tmp.Chmod(0o600); err != nil {
+			tmp.Close()
+			return err
+		}
+		if _, err := tmp.WriteString(time.Now().UTC().Format(time.RFC3339Nano) + "\n"); err != nil {
+			tmp.Close()
+			return err
+		}
+		if err := tmp.Close(); err != nil {
+			return err
+		}
+		return os.Rename(tmpName, path)
+	case config.ServiceScheduler:
+		path := filepath.Join(cfg.Root, "schedule.log")
+		data, err := os.ReadFile(path)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		prefix := "[" + name + "] "
+		lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
+		var kept []string
+		for _, line := range lines {
+			if line == "" || strings.Contains(line, prefix) {
+				continue
+			}
+			kept = append(kept, line)
+		}
+		content := ""
+		if len(kept) > 0 {
+			content = strings.Join(kept, "\n") + "\n"
+		}
+		if content == string(data) {
+			return nil
+		}
+		mode := os.FileMode(0o644)
+		if info, statErr := os.Stat(path); statErr == nil {
+			mode = info.Mode().Perm()
+		}
+		tmp, err := os.CreateTemp(cfg.Root, ".schedule-*")
+		if err != nil {
+			return err
+		}
+		tmpName := tmp.Name()
+		defer os.Remove(tmpName)
+		if _, err := tmp.WriteString(content); err != nil {
+			tmp.Close()
+			return err
+		}
+		if err := tmp.Close(); err != nil {
+			return err
+		}
+		if err := os.Chmod(tmpName, mode); err != nil {
+			return err
+		}
+		return os.Rename(tmpName, path)
+	default:
+		return fmt.Errorf("unknown log role %q", role)
+	}
+}
+
+func logClearMarkerPath(cfg *config.Config, name, role string) string {
+	return filepath.Join(cfg.Root, ".logs-cleared", name+"-"+role)
+}
+
+func logClearSince(cfg *config.Config, name, role string) string {
+	data, err := os.ReadFile(logClearMarkerPath(cfg, name, role))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(data))
 }
 
 func scheduleLogs(cfg *config.Config, name string, lines int) string {

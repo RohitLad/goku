@@ -107,6 +107,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/apps/{name}/deploy", s.auth(s.handleDeployStatus))
 	mux.HandleFunc("POST /api/apps/{name}/restart", s.auth(s.handleRestart))
 	mux.HandleFunc("GET /api/apps/{name}/logs", s.auth(s.handleLogs))
+	mux.HandleFunc("DELETE /api/apps/{name}/logs", s.auth(s.handleClearLogs))
 	mux.HandleFunc("POST /hooks/github/{name}", s.handleWebhook)
 
 	return mux
@@ -549,6 +550,34 @@ func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"logs": logs})
+}
+
+func (s *Server) handleClearLogs(w http.ResponseWriter, r *http.Request) {
+	cfg, err := s.loadConfig()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	name := r.PathValue("name")
+	if _, ok := cfg.Apps[name]; !ok {
+		writeError(w, http.StatusNotFound, "app not found")
+		return
+	}
+	role := r.URL.Query().Get("role")
+	if role == "" {
+		role = config.ServiceWeb
+	}
+	switch role {
+	case config.ServiceWeb, config.ServiceQueue, config.ServiceScheduler, config.ServiceSSR:
+	default:
+		writeError(w, http.StatusBadRequest, "unknown log role")
+		return
+	}
+	if err := system.ClearAppLogs(cfg, name, role); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func (s *Server) handleWebhook(w http.ResponseWriter, r *http.Request) {
