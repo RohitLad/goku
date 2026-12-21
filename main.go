@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"syscall"
@@ -68,6 +69,10 @@ func main() {
 		}
 	case "password":
 		err = cmdPassword(configPath, args[1:])
+	case "version":
+		fmt.Println(versionString())
+	case "update":
+		err = cmdUpdate(configPath, args[1:])
 	case "help", "-h", "--help":
 		usage()
 	default:
@@ -118,6 +123,8 @@ Usage:
   goku remove <name>                    remove an app (shared storage is kept)
   goku password [new-password]          set or generate the admin password
   goku schedule                         run schedule:run for scheduler apps (cron)
+  goku version                          print the Goku version
+  goku update [ref]                     rebuild and update Goku from GitHub (default main)
 
 Global flag: -c, --config <path> (default /srv/goku/goku.toml or GOKU_CONFIG)
 `)
@@ -356,6 +363,50 @@ func cmdEnv(configPath string, args []string) error {
 	}
 
 	return nil
+}
+
+var Version = "dev"
+
+func versionString() string {
+	if Version != "dev" {
+		return Version
+	}
+	if info, ok := debug.ReadBuildInfo(); ok {
+		var revision string
+		var modified bool
+		for _, setting := range info.Settings {
+			switch setting.Key {
+			case "vcs.revision":
+				revision = setting.Value
+			case "vcs.modified":
+				modified = setting.Value == "true"
+			}
+		}
+		if revision != "" {
+			if len(revision) > 12 {
+				revision = revision[:12]
+			}
+			if modified {
+				revision += "-dirty"
+			}
+
+			return revision
+		}
+	}
+
+	return Version
+}
+
+func cmdUpdate(configPath string, args []string) error {
+	if len(args) > 1 {
+		return errors.New("usage: goku update [ref]")
+	}
+	ref := ""
+	if len(args) == 1 {
+		ref = args[0]
+	}
+
+	return system.Update(context.Background(), ref, configPath, logLine)
 }
 
 func cmdList(configPath string) error {
