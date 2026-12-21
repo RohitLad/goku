@@ -1,0 +1,154 @@
+# Goku
+
+A tiny, single-binary deployer for Laravel for Go apps on one VPS.
+
+Goku manages a folder of app repositories, builds them on the server, runs them with systemd, serves them with Caddy, and runs Laravel's scheduler via cron. It uses SQLite per app (where the app itself does), needs no Docker or Postgres, and keeps all configuration in one `goku.toml`.
+
+## How it works
+
+```
+/srv/goku/
+  goku.toml                    # the only config file: server + apps + env
+  apps/<app>/                  # git checkout of each app
+  releases/<app>/<version>/    # built release (app binary + public/)
+  current/<app> -> releases/... # live release symlink
+  shared/<app>/
+    .env                       # generated from goku.toml
+    storage/                   # SQLite database, uploads, logs
+  cache/                       # shared Go, npm, bun caches across apps
+  schedule.log                 # output from goku schedule
+```
+
+Each app can run any subset of these services:
+
+- `web` — `./app` on `127.0.0.1:<port>`, reverse-proxied by Caddy to its domain
+- `queue` — `./app queue:work` as a systemd service
+- `scheduler` — `./app schedule:run` every minute from one shared cron entry
+
+Systemd uses one template unit (`goku-app@.service`), so adding an app creates no new systemd or Caddy config files. Goku writes one small Caddy fragment per app into `/etc/caddy/apps/` and reloads Caddy.
+
+## Install on a fresh VPS
+
+Log into a fresh Debian/Ubuntu VPS and run:
+
+```shell
+curl -fsSL https://raw.githubusercontent.com/RohitLad/goku/main/install.sh | sudo bash
+```
+
+If the server has neither curl nor anything else yet:
+
+```shell
+apt-get update && apt-get install -y curl ca-certificates
+curl -fsSL https://raw.githubusercontent.com/RohitLad/goku/main/install.sh | sudo bash
+```
+
+`install.sh` downloads the Goku source, installs Go for the server architecture if needed, builds `goku` on the server, installs `/usr/local/bin/goku`, and runs `goku install`.
+
+What `goku install` then does on the server:
+
+- apt-installs git, curl, openssh-client, Caddy, cron, tar, xz, sqlite3, and CA certificates
+- downloads and installs Go and Node if missing, and tries to install bun (optional)
+- creates `/srv/goku` and a default `/srv/goku/goku.toml` with a random admin password (printed once)
+- installs `/usr/local/bin/goku`, `goku.service` (the web UI/API), `goku-app@.service` (app processes), `/etc/cron.d/goku` (scheduler), and the Caddy import line
+- starts cron, Caddy, and Goku
+
+Nothing else needs to be installed on the VPS manually.
+
+The web UI listens on `127.0.0.1:9090` by default. Set `domain` in `goku.toml` to expose it via Caddy (e.g. `admin.example.com`), then run `goku install` (or restart the `goku` service) to update Caddy.
+
+For private repositories, add an SSH deploy key to the server's root account (Goku clones and builds as root) and make sure GitHub is in root's `known_hosts`, or use an HTTPS URL with a token.
+
+## Adding apps
+
+Use the web UI at `http://your-server:9090` (or via SSH tunnel `ssh -L 9090:127.0.0.1:9090 root@your-server`) and click **Add app**, or use the CLI:
+
+```shell
+goku add my-app \
+  --repo git@github.com:you/my-app.git \
+  --branch main \
+  --domain app.example.com \
+  --services web,queue,scheduler \
+  --env SOME_TOKEN=... \
+  --env APP_KEY=...
+```
+
+Useful flags: `--port 8101` (otherwise the next free port from 8100 is assigned), `--webhook-secret ...` (enables GitHub push auto-deploy at `https://<domain>/hooks/github/<app>`).
+
+`goku add` fills production defaults into `goku.toml` (`APP_ENV=production`, `APP_DEBUG=false`, `INERTIA_SSR=false`, SQLite `DATABASE_URL`, database queue/cache/session, `SERVER_HOST=127.0.0.1`, `SERVER_PORT`, `APP_URL`, and a generated `APP_KEY` if missing). Edit everything in `goku.toml` or the UI; it is the single source of truth.
+
+## Deploying
+
+```shell
+goku deploy my-app
+```
+
+A deploy:
+
+1. Clones or fetches the configured branch into `apps/<app>`
+2. Builds the frontend if `package.json` exists, detecting `bun.lock`, `pnpm-lock.yaml`, `yarn.lock`, or `package-lock.json` and running the `build` script
+3. Builds the static Go binary (`CGO_ENABLED=0 go build -trimpath -ldflags="-s -w"`) using a shared Go cache
+4. Copies `public/` into a new release directory
+5. Generates `shared/<app>/.env` from `goku.toml` and links `.env` + `storage/`
+6. Runs `./app migrate --force` as the app user
+7. Switches `current/<app>`, enables/restarts the selected systemd services, updates Caddy, and keeps the 5 newest releases
+
+Builds are serialized so two deploys do not compete for RAM on a small VPS. The old release keeps serving until the new one builds and migrates successfully.
+
+## Other commands
+
+```shell
+goku list
+goku restart <app>
+goku logs <app> [web|queue|scheduler] [lines]
+goku remove <app>              # keeps shared/<app>/storage and SQLite data
+goku password [new-password]
+goku schedule                  # used by cron; runs schedule:run for scheduler apps
+```
+
+## GitHub auto-deploy
+
+In the app's edit form, set a webhook secret. Add a GitHub webhook to the repository:
+
+- Payload URL: `https://<app-domain>/hooks/github/<app>`
+- Content type: `application/json`
+- Secret: the same webhook secret
+- Event: push
+
+Pushes to the configured branch trigger `goku deploy <app>` in the background. The signature is verified with HMAC-SHA256.
+
+## Configuration reference
+
+```toml
+root = "/srv/goku"
+listen = "127.0.0.1:9090"
+domain = "admin.example.com"       # optional: expose the UI via Caddy
+admin_password = "..."             # 0600 file; empty disables login
+app_user = "www-data"
+go_version = "1.27.4"              # used by goku install if Go is missing
+node_major = "24"                  # used by goku install if Node is missing
+
+[apps.my-app]
+repo = "git@github.com:you/my-app.git"
+branch = "main"
+domain = "app.example.com"
+port = 8100
+services = ["web", "queue", "scheduler"]
+webhook_secret = ""
+
+[apps.my-app.env]
+APP_ENV = "production"
+APP_DEBUG = "false"
+APP_KEY = "base64:..."
+DATABASE_URL = "sqlite:storage/database.sqlite"
+SOME_TOKEN = "..."
+```
+
+## Local development
+
+```shell
+go test ./...
+go run . -c /tmp/goku.toml add demo --repo /path/to/repo --domain demo.example.com
+GOKU_CONFIG=/tmp/goku.toml go run . serve
+```
+
+`goku install`, systemd, and Caddy operations require Linux and root. Building and the web UI work on macOS for development, though deploys there will differ in paths and service activation.

@@ -1,0 +1,418 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"runtime"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/RohitLad/goku/internal/config"
+	"github.com/RohitLad/goku/internal/deploy"
+	"github.com/RohitLad/goku/internal/server"
+	"github.com/RohitLad/goku/internal/system"
+)
+
+func main() {
+	ensureSystemPath()
+	configPath := os.Getenv("GOKU_CONFIG")
+	if configPath == "" {
+		configPath = config.DefaultConfig
+	}
+	args := os.Args[1:]
+	if len(args) >= 2 && (args[0] == "-c" || args[0] == "--config") {
+		configPath = args[1]
+		args = args[2:]
+	}
+	if len(args) == 0 {
+		usage()
+		os.Exit(2)
+	}
+
+	var err error
+	switch args[0] {
+	case "install":
+		err = cmdInstall(configPath)
+	case "serve":
+		err = cmdServe(configPath)
+	case "add":
+		err = cmdAdd(configPath, args[1:])
+	case "list":
+		err = cmdList(configPath)
+	case "deploy":
+		err = cmdDeploy(configPath, args[1:])
+	case "restart":
+		err = cmdRestart(configPath, args[1:])
+	case "logs":
+		err = cmdLogs(configPath, args[1:])
+	case "remove":
+		err = cmdRemove(configPath, args[1:])
+	case "schedule":
+		err = cmdSchedule(configPath)
+	case "run":
+		if len(args) != 2 {
+			err = errors.New("usage: goku run <app>-<web|queue|schedule>")
+		} else {
+			err = system.RunInstance(args[1])
+		}
+	case "password":
+		err = cmdPassword(configPath, args[1:])
+	case "help", "-h", "--help":
+		usage()
+	default:
+		usage()
+		os.Exit(2)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "goku:", err)
+		os.Exit(1)
+	}
+}
+
+func ensureSystemPath() {
+	parts := strings.Split(os.Getenv("PATH"), ":")
+	changed := false
+	for _, dir := range []string{"/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"} {
+		found := false
+		for _, part := range parts {
+			if part == dir {
+				found = true
+				break
+			}
+		}
+		if !found {
+			parts = append(parts, dir)
+			changed = true
+		}
+	}
+	if changed {
+		_ = os.Setenv("PATH", strings.Join(parts, ":"))
+	}
+}
+
+func usage() {
+	fmt.Fprint(os.Stderr, `goku - lightweight deployer for Laravel for Go apps
+
+Usage:
+  goku install                          prepare this VPS (Caddy, Go, Node, systemd, cron)
+  goku serve                            run the web UI and API
+  goku add <name> --repo <url> [flags]  add an app (flags: --branch, --domain, --port, --services, --env, --webhook-secret)
+  goku list                             list apps
+  goku deploy <name>                    pull, build, migrate, and activate an app
+  goku restart <name>                   restart web and queue services
+  goku logs <name> [role] [lines]       show web, queue, or scheduler logs
+  goku remove <name>                    remove an app (shared storage is kept)
+  goku password [new-password]          set or generate the admin password
+  goku schedule                         run schedule:run for scheduler apps (cron)
+
+Global flag: -c, --config <path> (default /srv/goku/goku.toml or GOKU_CONFIG)
+`)
+}
+
+func loadConfig(path string) (*config.Config, error) {
+	cfg, err := config.Load(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("config %s not found; run 'goku install' first", path)
+	}
+	return cfg, err
+}
+
+func logLine(line string) {
+	fmt.Printf("%s %s\n", time.Now().Format("15:04:05"), line)
+}
+
+func cmdInstall(configPath string) error {
+	cfg, created, err := config.LoadOrCreate(configPath)
+	if err != nil {
+		return err
+	}
+	if created {
+		fmt.Printf("Created %s\n", configPath)
+		if cfg.AdminPassword != "" {
+			fmt.Printf("Admin password: %s\n", cfg.AdminPassword)
+		}
+	}
+	if err := system.Install(context.Background(), cfg, configPath, logLine); err != nil {
+		return err
+	}
+	fmt.Printf("Dashboard: http://%s (or https://%s)\n", cfg.Listen, cfg.Domain)
+	fmt.Printf("Config: %s\n", configPath)
+
+	return nil
+}
+
+func cmdServe(configPath string) error {
+	cfg, err := loadConfig(configPath)
+	if err != nil {
+		return err
+	}
+	if runtime.GOOS == "linux" && os.Geteuid() == 0 {
+		if err := system.WriteAdminCaddy(cfg, logLine); err != nil {
+			log.Printf("warning: admin Caddy route: %v", err)
+		} else if err := system.ReloadCaddy(context.Background(), logLine); err != nil {
+			log.Printf("warning: reload Caddy: %v", err)
+		}
+	}
+	srv := &http.Server{
+		Addr:              cfg.Listen,
+		Handler:           server.New(configPath).Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+	log.Printf("goku listening on http://%s", cfg.Listen)
+
+	return srv.ListenAndServe()
+}
+
+type envFlags []string
+
+func (e *envFlags) String() string { return strings.Join(*e, ",") }
+func (e *envFlags) Set(value string) error {
+	*e = append(*e, value)
+	return nil
+}
+
+func cmdAdd(configPath string, args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: goku add <name> --repo <url> [flags]")
+	}
+	name := ""
+	if !strings.HasPrefix(args[0], "-") {
+		name = args[0]
+		args = args[1:]
+	}
+	fs := flag.NewFlagSet("add", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	repo := fs.String("repo", "", "git repository URL")
+	branch := fs.String("branch", "main", "git branch")
+	domain := fs.String("domain", "", "public domain (required for web service)")
+	port := fs.Int("port", 0, "localhost port (0 picks the next free port)")
+	services := fs.String("services", "web,queue,scheduler", "comma-separated services: web,queue,scheduler")
+	webhookSecret := fs.String("webhook-secret", "", "GitHub webhook secret")
+	var env envFlags
+	fs.Var(&env, "env", "KEY=VALUE (repeatable)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if name == "" && fs.NArg() > 0 {
+		name = fs.Arg(0)
+	}
+	if name == "" {
+		return errors.New("app name is required")
+	}
+	cfg, err := loadConfig(configPath)
+	if err != nil {
+		return err
+	}
+	envMap := map[string]string{}
+	for _, item := range env {
+		key, value, ok := strings.Cut(item, "=")
+		if !ok || strings.TrimSpace(key) == "" {
+			return fmt.Errorf("invalid --env %q: expected KEY=VALUE", item)
+		}
+		envMap[strings.TrimSpace(key)] = value
+	}
+	app := &config.App{
+		Name:          name,
+		Repo:          *repo,
+		Branch:        *branch,
+		Domain:        *domain,
+		Port:          *port,
+		Services:      splitServices(*services),
+		Env:           envMap,
+		WebhookSecret: *webhookSecret,
+	}
+	if err := cfg.Add(configPath, app); err != nil {
+		return err
+	}
+	fmt.Printf("Added %s (port %d, services: %s)\n", app.Name, app.Port, strings.Join(app.Services, ", "))
+	fmt.Printf("Deploy it with: goku deploy %s\n", app.Name)
+
+	return nil
+}
+
+func splitServices(value string) []string {
+	var out []string
+	for _, item := range strings.Split(value, ",") {
+		if trimmed := strings.TrimSpace(item); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+
+	return out
+}
+
+func cmdList(configPath string) error {
+	cfg, err := loadConfig(configPath)
+	if err != nil {
+		return err
+	}
+	if len(cfg.Apps) == 0 {
+		fmt.Println("No apps configured.")
+
+		return nil
+	}
+	fmt.Printf("%-16s %-28s %-6s %-22s %s\n", "APP", "DOMAIN", "PORT", "SERVICES", "RELEASE")
+	for name, app := range cfg.Apps {
+		release := "-"
+		if target, err := system.CurrentRelease(cfg, name); err == nil {
+			release = filepathBase(target)
+		}
+		fmt.Printf("%-16s %-28s %-6d %-22s %s\n", name, orDash(app.Domain), app.Port, strings.Join(app.Services, ","), release)
+	}
+
+	return nil
+}
+
+func cmdDeploy(configPath string, args []string) error {
+	if len(args) != 1 {
+		return errors.New("usage: goku deploy <name>")
+	}
+	cfg, err := loadConfig(configPath)
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	deployer := deploy.Deployer{Cfg: cfg, Ops: system.Ops{}, Log: logLine}
+	_, err = deployer.Deploy(ctx, args[0])
+
+	return err
+}
+
+func cmdRestart(configPath string, args []string) error {
+	if len(args) != 1 {
+		return errors.New("usage: goku restart <name>")
+	}
+	cfg, err := loadConfig(configPath)
+	if err != nil {
+		return err
+	}
+	app, ok := cfg.Apps[args[0]]
+	if !ok {
+		return fmt.Errorf("app %s not found", args[0])
+	}
+	if err := system.RestartApp(context.Background(), cfg, app, logLine); err != nil {
+		return err
+	}
+	fmt.Printf("Restarted %s\n", app.Name)
+
+	return nil
+}
+
+func cmdLogs(configPath string, args []string) error {
+	if len(args) < 1 || len(args) > 3 {
+		return errors.New("usage: goku logs <name> [role] [lines]")
+	}
+	cfg, err := loadConfig(configPath)
+	if err != nil {
+		return err
+	}
+	name := args[0]
+	if _, ok := cfg.Apps[name]; !ok {
+		return fmt.Errorf("app %s not found", name)
+	}
+	role := config.ServiceWeb
+	if len(args) >= 2 {
+		role = args[1]
+	}
+	lines := 200
+	if len(args) == 3 {
+		if _, err := fmt.Sscanf(args[2], "%d", &lines); err != nil {
+			return fmt.Errorf("invalid lines %q", args[2])
+		}
+	}
+	out, err := system.AppLogs(context.Background(), cfg, name, role, lines)
+	if err != nil {
+		return err
+	}
+	fmt.Print(out)
+	if out != "" && !strings.HasSuffix(out, "\n") {
+		fmt.Println()
+	}
+
+	return nil
+}
+
+func cmdRemove(configPath string, args []string) error {
+	if len(args) != 1 {
+		return errors.New("usage: goku remove <name>")
+	}
+	cfg, err := loadConfig(configPath)
+	if err != nil {
+		return err
+	}
+	name := args[0]
+	if _, ok := cfg.Apps[name]; !ok {
+		return fmt.Errorf("app %s not found", name)
+	}
+	if err := cfg.Remove(configPath, name); err != nil {
+		return err
+	}
+	if err := system.RemoveApp(context.Background(), cfg, name, logLine); err != nil {
+		return err
+	}
+	fmt.Printf("Removed %s (shared storage kept at %s)\n", name, cfg.SharedDir(name))
+
+	return nil
+}
+
+func cmdSchedule(configPath string) error {
+	cfg, err := loadConfig(configPath)
+	if err != nil {
+		return err
+	}
+	log := func(line string) {
+		fmt.Printf("%s %s\n", time.Now().Format("2006-01-02 15:04:05"), line)
+	}
+
+	return system.RunSchedules(context.Background(), cfg, log)
+}
+
+func cmdPassword(configPath string, args []string) error {
+	cfg, err := loadConfig(configPath)
+	if err != nil {
+		return err
+	}
+	if len(args) > 1 {
+		return errors.New("usage: goku password [new-password]")
+	}
+	password := ""
+	if len(args) == 1 {
+		password = args[0]
+	} else {
+		password, err = config.RandomToken(16)
+		if err != nil {
+			return err
+		}
+	}
+	cfg.AdminPassword = password
+	if err := config.Save(configPath, cfg); err != nil {
+		return err
+	}
+	fmt.Println(password)
+
+	return nil
+}
+
+func orDash(value string) string {
+	if value == "" {
+		return "-"
+	}
+	return value
+}
+
+func filepathBase(path string) string {
+	idx := strings.LastIndexAny(path, `/\`)
+	if idx < 0 {
+		return path
+	}
+	return path[idx+1:]
+}

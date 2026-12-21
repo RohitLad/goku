@@ -1,0 +1,592 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Goku</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #f6f7f9;
+    --surface: #ffffff;
+    --border: #e3e6eb;
+    --text: #161a1d;
+    --muted: #667085;
+    --accent: #e85d04;
+    --accent-ink: #ffffff;
+    --ok: #15803d;
+    --ok-bg: #dcfce7;
+    --bad: #b42318;
+    --bad-bg: #fee4e2;
+    --info: #1d4ed8;
+    --info-bg: #dbeafe;
+    --radius: 12px;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+  }
+  button, input, textarea, select { font: inherit; }
+  button {
+    cursor: pointer;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    border-radius: 8px;
+    padding: 7px 12px;
+    font-weight: 600;
+  }
+  button:hover { background: #f0f1f3; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  button.primary:hover { filter: brightness(.95); }
+  button.danger { color: var(--bad); }
+  button.small { padding: 4px 9px; font-size: 12px; }
+  button:disabled { opacity: .55; cursor: default; }
+  input, textarea, select {
+    width: 100%;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--text);
+    padding: 8px 10px;
+  }
+  textarea { font-family: var(--mono); font-size: 12px; line-height: 1.5; resize: vertical; }
+  label { display: block; font-weight: 600; font-size: 12px; margin-bottom: 4px; color: #344054; }
+  .field { margin-bottom: 14px; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .checks { display: flex; gap: 18px; flex-wrap: wrap; padding-top: 4px; }
+  .checks label { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; font-weight: 500; }
+  .checks input { width: auto; }
+  .hint { color: var(--muted); font-size: 12px; margin-top: 4px; }
+  .hidden { display: none !important; }
+  header {
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    padding: 14px 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    position: sticky;
+    top: 0;
+    z-index: 10;
+  }
+  .brand { display: flex; align-items: baseline; gap: 10px; }
+  .brand h1 { margin: 0; font-size: 20px; letter-spacing: -.02em; }
+  .brand span { color: var(--muted); font-size: 12px; font-family: var(--mono); }
+  main { max-width: 1080px; margin: 0 auto; padding: 24px; }
+  .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+  .toolbar h2 { margin: 0; font-size: 16px; }
+  .cards { display: grid; gap: 14px; }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px 18px;
+  }
+  .card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+  .app-name { margin: 0; font-size: 17px; }
+  .app-domain { color: var(--muted); font-size: 13px; }
+  .app-domain a { color: var(--accent); text-decoration: none; }
+  .app-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--muted); font-size: 12px; margin-top: 10px; }
+  .mono { font-family: var(--mono); }
+  .pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 5px;
+    border-radius: 999px; padding: 2px 9px; font-size: 11px; font-weight: 700;
+    background: #eef0f3; color: #475467;
+  }
+  .pill.ok { background: var(--ok-bg); color: var(--ok); }
+  .pill.bad { background: var(--bad-bg); color: var(--bad); }
+  .pill.info { background: var(--info-bg); color: var(--info); }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+  .empty {
+    text-align: center; padding: 48px 24px; background: var(--surface);
+    border: 1px dashed var(--border); border-radius: var(--radius); color: var(--muted);
+  }
+  .login {
+    max-width: 380px; margin: 12vh auto; background: var(--surface);
+    border: 1px solid var(--border); border-radius: var(--radius); padding: 24px;
+  }
+  .login h1 { margin: 0 0 4px; font-size: 20px; }
+  .login p { margin: 0 0 18px; color: var(--muted); }
+  .error { color: var(--bad); font-size: 13px; margin-top: 10px; white-space: pre-wrap; }
+  .modal-backdrop {
+    position: fixed; inset: 0; background: rgba(16, 24, 40, .45);
+    display: flex; align-items: flex-start; justify-content: center;
+    padding: 5vh 16px; z-index: 50; overflow-y: auto;
+  }
+  .modal {
+    background: var(--surface); border-radius: var(--radius); width: 100%;
+    max-width: 680px; border: 1px solid var(--border);
+    box-shadow: 0 20px 50px rgba(16, 24, 40, .2);
+  }
+  .modal.wide { max-width: 900px; }
+  .modal-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 16px 20px; border-bottom: 1px solid var(--border);
+  }
+  .modal-head h3 { margin: 0; font-size: 16px; }
+  .modal-body { padding: 20px; }
+  .modal-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 14px 20px; border-top: 1px solid var(--border); }
+  pre.logs {
+    margin: 0; padding: 14px; background: #0f172a; color: #e2e8f0; border-radius: 8px;
+    font-family: var(--mono); font-size: 12px; line-height: 1.5;
+    max-height: 55vh; overflow: auto; white-space: pre-wrap; word-break: break-word;
+  }
+  .tabs { display: flex; gap: 6px; margin-bottom: 12px; }
+  .tabs button.active { background: #161a1d; color: #fff; border-color: #161a1d; }
+  .toast {
+    position: fixed; right: 20px; bottom: 20px; background: #161a1d; color: #fff;
+    padding: 10px 14px; border-radius: 8px; z-index: 100; box-shadow: 0 10px 25px rgba(0,0,0,.2);
+  }
+  .toast.bad { background: var(--bad); }
+  @media (max-width: 640px) {
+    main { padding: 16px; }
+    header { padding: 12px 16px; }
+    .row { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<section id="login" class="login hidden">
+  <h1>Goku</h1>
+  <p>Enter the admin password from your <code>goku.toml</code>.</p>
+  <form id="login-form">
+    <div class="field">
+      <label for="login-password">Admin password</label>
+      <input id="login-password" type="password" autocomplete="current-password" required>
+    </div>
+    <button type="submit" class="primary" style="width:100%">Sign in</button>
+    <div id="login-error" class="error"></div>
+  </form>
+</section>
+
+<div id="app" class="hidden">
+  <header>
+    <div class="brand">
+      <h1>Goku</h1>
+      <span id="root-path"></span>
+    </div>
+    <div style="display:flex;gap:8px">
+      <button id="refresh-btn">Refresh</button>
+      <button id="logout-btn" class="hidden">Log out</button>
+      <button id="add-btn" class="primary">Add app</button>
+    </div>
+  </header>
+  <main>
+    <div class="toolbar">
+      <h2>Apps</h2>
+      <span id="app-count" class="hint"></span>
+    </div>
+    <div id="cards" class="cards"></div>
+  </main>
+</div>
+
+<div id="modal-root"></div>
+<div id="toast-root"></div>
+
+<script>
+const state = { apps: [], root: '', passwordSet: false, pollTimers: {} };
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+}[c]));
+
+function toast(message, bad = false) {
+  const node = document.createElement('div');
+  node.className = 'toast' + (bad ? ' bad' : '');
+  node.textContent = message;
+  $('#toast-root').appendChild(node);
+  setTimeout(() => node.remove(), 3200);
+}
+
+async function api(path, options = {}) {
+  const opts = { ...options, headers: { ...(options.headers || {}) } };
+  if (opts.body && typeof opts.body !== 'string') {
+    opts.body = JSON.stringify(opts.body);
+    opts.headers['Content-Type'] = 'application/json';
+  }
+  const response = await fetch(path, opts);
+  let data = null;
+  try { data = await response.json(); } catch (_) {}
+  if (response.status === 401) {
+    showLogin();
+    throw new Error(data?.error || 'Login required');
+  }
+  if (!response.ok) throw new Error(data?.error || response.statusText || 'Request failed');
+  return data;
+}
+
+function showLogin() {
+  $('#app').classList.add('hidden');
+  $('#login').classList.remove('hidden');
+  closeModal();
+  setTimeout(() => $('#login-password')?.focus(), 50);
+}
+
+function showApp() {
+  $('#login').classList.add('hidden');
+  $('#app').classList.remove('hidden');
+}
+
+async function boot() {
+  try {
+    const me = await api('/api/me');
+    state.root = me.root || '';
+    state.passwordSet = me.password_set;
+    $('#root-path').textContent = state.root;
+    $('#logout-btn').classList.toggle('hidden', !state.passwordSet);
+    if (!me.authenticated) { showLogin(); return; }
+    showApp();
+    await loadApps();
+  } catch (err) {
+    if (err.message !== 'Login required') toast(err.message, true);
+  }
+}
+
+async function loadApps({ quiet = false } = {}) {
+  try {
+    const data = await api('/api/apps');
+    state.apps = data.apps || [];
+    state.root = data.root || state.root;
+    $('#root-path').textContent = state.root;
+    renderApps();
+  } catch (err) {
+    if (!quiet && err.message !== 'Login required') toast(err.message, true);
+  }
+}
+
+function statusClass(value) {
+  if (['active', 'cron'].includes(value)) return 'ok';
+  if (['failed', 'inactive'].includes(value)) return 'bad';
+  if (['activating', 'reloading'].includes(value)) return 'info';
+  return '';
+}
+
+function renderApps() {
+  const cards = $('#cards');
+  $('#app-count').textContent = state.apps.length ? `${state.apps.length} app${state.apps.length === 1 ? '' : 's'}` : '';
+  if (!state.apps.length) {
+    cards.innerHTML = `<div class="empty">No apps yet. Click <strong>Add app</strong> to connect a repository.</div>`;
+    return;
+  }
+  cards.innerHTML = state.apps.map((app) => {
+    const domain = app.domain ? `<a href="https://${esc(app.domain)}" target="_blank" rel="noreferrer">${esc(app.domain)}</a>` : 'no web domain';
+    const pills = [];
+    for (const role of ['web', 'queue', 'scheduler']) {
+      if (!app.services.includes(role)) continue;
+      const status = app.status?.[role] || 'unknown';
+      pills.push(`<span class="pill ${statusClass(status)}">${esc(role)}: ${esc(status)}</span>`);
+    }
+    const deployRunning = app.deploy?.status === 'running';
+    return `
+      <article class="card" data-app="${esc(app.name)}">
+        <div class="card-head">
+          <div>
+            <h3 class="app-name">${esc(app.name)}</h3>
+            <div class="app-domain">${domain}</div>
+          </div>
+          <div class="pills">${pills.join('')}</div>
+        </div>
+        <div class="app-meta">
+          <span class="mono">${esc(app.repo)}</span>
+          <span>branch <span class="mono">${esc(app.branch)}</span></span>
+          <span>port <span class="mono">${esc(app.port)}</span></span>
+          <span>release <span class="mono">${esc(app.current || 'none')}</span></span>
+        </div>
+        <div class="actions">
+          <button class="primary small" data-action="deploy" ${deployRunning ? 'disabled' : ''}>${deployRunning ? 'Deploying…' : 'Deploy'}</button>
+          <button class="small" data-action="restart">Restart</button>
+          <button class="small" data-action="logs">Logs</button>
+          <button class="small" data-action="edit">Edit</button>
+          <button class="small danger" data-action="delete">Delete</button>
+        </div>
+      </article>`;
+  }).join('');
+
+  cards.querySelectorAll('[data-action]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const name = btn.closest('[data-app]').dataset.app;
+      const app = state.apps.find((item) => item.name === name);
+      const action = btn.dataset.action;
+      if (action === 'deploy') deployApp(app);
+      if (action === 'restart') restartApp(app);
+      if (action === 'logs') openLogs(app);
+      if (action === 'edit') openAppForm(app);
+      if (action === 'delete') deleteApp(app);
+    });
+  });
+}
+
+function envToObject(text) {
+  const env = {};
+  for (const rawLine of text.split('\n')) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const idx = line.indexOf('=');
+    if (idx < 1) continue;
+    const key = line.slice(0, idx).trim();
+    let value = line.slice(idx + 1).trim();
+    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+      value = value.slice(1, -1);
+    }
+    env[key] = value;
+  }
+  return env;
+}
+
+function envToText(env) {
+  return Object.keys(env || {}).sort().map((key) => `${key}=${env[key]}`).join('\n');
+}
+
+const DEFAULT_ENV = `APP_ENV=production
+APP_DEBUG=false
+INERTIA_SSR=false
+QUEUE_CONNECTION=database
+CACHE_STORE=database
+SESSION_DRIVER=database
+DATABASE_URL=sqlite:storage/database.sqlite
+# APP_KEY is generated automatically when left out`;
+
+function closeModal() {
+  $('#modal-root').innerHTML = '';
+}
+
+function openModal({ title, body, footer = '', wide = false }) {
+  closeModal();
+  const backdrop = document.createElement('div');
+  backdrop.className = 'modal-backdrop';
+  backdrop.innerHTML = `<div class="modal ${wide ? 'wide' : ''}">
+    <div class="modal-head"><h3>${esc(title)}</h3><button data-close>Close</button></div>
+    <div class="modal-body">${body}</div>
+    ${footer ? `<div class="modal-foot">${footer}</div>` : ''}
+  </div>`;
+  backdrop.addEventListener('click', (event) => {
+    if (event.target === backdrop || event.target.hasAttribute('data-close')) closeModal();
+  });
+  $('#modal-root').appendChild(backdrop);
+  return backdrop;
+}
+
+function openAppForm(app = null) {
+  const editing = Boolean(app);
+  const services = app?.services || ['web', 'queue', 'scheduler'];
+  const envText = editing ? envToText(app.env) : DEFAULT_ENV;
+  const webhookHint = editing && app.webhook_secret
+    ? `<div class="hint">GitHub webhook URL: <span class="mono">${esc(location.origin)}/hooks/github/${esc(app.name)}</span></div>`
+    : `<div class="hint">Optional: add a GitHub webhook (push event) to deploy on push.</div>`;
+  const body = `
+    <form id="app-form">
+      <div class="row">
+        <div class="field">
+          <label>Name</label>
+          <input name="name" value="${esc(app?.name || '')}" ${editing ? 'disabled' : ''} placeholder="my-app" required pattern="[a-z0-9][a-z0-9-]*">
+          <div class="hint">Lowercase letters, digits, hyphens.</div>
+        </div>
+        <div class="field">
+          <label>Git repository</label>
+          <input name="repo" value="${esc(app?.repo || '')}" placeholder="git@github.com:you/app.git" required>
+        </div>
+      </div>
+      <div class="row">
+        <div class="field">
+          <label>Branch</label>
+          <input name="branch" value="${esc(app?.branch || 'main')}" placeholder="main" required>
+        </div>
+        <div class="field">
+          <label>Domain</label>
+          <input name="domain" value="${esc(app?.domain || '')}" placeholder="app.example.com">
+        </div>
+      </div>
+      <div class="row">
+        <div class="field">
+          <label>Port</label>
+          <input name="port" type="number" min="0" max="65535" value="${esc(app?.port ?? 0)}">
+          <div class="hint">Use 0 to pick the next free port automatically.</div>
+        </div>
+        <div class="field">
+          <label>Services</label>
+          <div class="checks">
+            ${['web', 'queue', 'scheduler'].map((role) => `
+              <label><input type="checkbox" name="services" value="${role}" ${services.includes(role) ? 'checked' : ''}> ${role}</label>
+            `).join('')}
+          </div>
+        </div>
+      </div>
+      <div class="field">
+        <label>Environment</label>
+        <textarea name="env" rows="12" spellcheck="false">${esc(envText)}</textarea>
+        <div class="hint">One <span class="mono">KEY=VALUE</span> per line. Stored in <span class="mono">goku.toml</span>; the app's <span class="mono">.env</span> is generated on deploy.</div>
+      </div>
+      <div class="field">
+        <label>Webhook secret</label>
+        <input name="webhook_secret" value="${esc(app?.webhook_secret || '')}" placeholder="optional GitHub webhook secret">
+        ${webhookHint}
+      </div>
+      <div id="form-error" class="error"></div>
+    </form>`;
+  const footer = `<button data-close>Cancel</button><button class="primary" id="save-app">${editing ? 'Save' : 'Add app'}</button>`;
+  const modal = openModal({ title: editing ? `Edit ${app.name}` : 'Add app', body, footer, wide: true });
+
+  const form = $('#app-form', modal);
+  $('#save-app', modal).addEventListener('click', async () => {
+    const errorNode = $('#form-error', modal);
+    errorNode.textContent = '';
+    const formData = new FormData(form);
+    const payload = {
+      name: formData.get('name'),
+      repo: formData.get('repo'),
+      branch: formData.get('branch'),
+      domain: formData.get('domain'),
+      port: Number(formData.get('port') || 0),
+      services: formData.getAll('services'),
+      env: envToObject(formData.get('env') || ''),
+      webhook_secret: formData.get('webhook_secret') || ''
+    };
+    const button = $('#save-app', modal);
+    button.disabled = true;
+    try {
+      if (editing) {
+        await api(`/api/apps/${encodeURIComponent(app.name)}`, { method: 'PUT', body: payload });
+        toast('App updated');
+      } else {
+        await api('/api/apps', { method: 'POST', body: payload });
+        toast('App added');
+      }
+      closeModal();
+      await loadApps();
+    } catch (err) {
+      errorNode.textContent = err.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
+
+async function deployApp(app) {
+  let job;
+  try {
+    job = await api(`/api/apps/${encodeURIComponent(app.name)}/deploy`, { method: 'POST' });
+  } catch (err) {
+    toast(err.message, true);
+    return;
+  }
+  openDeployModal(app.name, job);
+}
+
+function openDeployModal(name, initialJob) {
+  const modal = openModal({
+    title: `Deploy ${name}`,
+    body: `<pre class="logs" id="deploy-log"></pre>`,
+    footer: `<button data-close>Close</button>`,
+    wide: true
+  });
+  const log = $('#deploy-log', modal);
+  const render = (job) => {
+    log.textContent = (job?.lines || []).join('\n') || 'Starting…';
+    log.scrollTop = log.scrollHeight;
+  };
+  render(initialJob);
+  clearInterval(state.pollTimers[name]);
+  state.pollTimers[name] = setInterval(async () => {
+    try {
+      const job = await api(`/api/apps/${encodeURIComponent(name)}/deploy`);
+      render(job);
+      if (!job || job.status !== 'running') {
+        clearInterval(state.pollTimers[name]);
+        delete state.pollTimers[name];
+        await loadApps({ quiet: true });
+        if (job?.status === 'failed') toast(`Deploy failed: ${job.error}`, true);
+        if (job?.status === 'done') toast('Deploy complete');
+      }
+    } catch (err) {
+      clearInterval(state.pollTimers[name]);
+      toast(err.message, true);
+    }
+  }, 800);
+}
+
+async function restartApp(app) {
+  try {
+    await api(`/api/apps/${encodeURIComponent(app.name)}/restart`, { method: 'POST' });
+    toast(`Restarted ${app.name}`);
+    await loadApps({ quiet: true });
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+async function deleteApp(app) {
+  if (!confirm(`Delete ${app.name}? This removes its releases, repo checkout, Caddy route, and config entry. Shared storage and database are kept.`)) return;
+  try {
+    await api(`/api/apps/${encodeURIComponent(app.name)}`, { method: 'DELETE' });
+    toast(`Deleted ${app.name}`);
+    await loadApps();
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+function openLogs(app) {
+  const roles = ['web', 'queue', 'scheduler'].filter((role) => app.services.includes(role));
+  if (!roles.length) { toast('No services selected', true); return; }
+  let active = roles[0];
+  const tabs = roles.map((role) => `<button class="small ${role === active ? 'active' : ''}" data-role="${role}">${role}</button>`).join('');
+  const modal = openModal({
+    title: `Logs · ${app.name}`,
+    body: `<div class="tabs">${tabs}</div><pre class="logs" id="app-log">Loading…</pre>`,
+    footer: `<button data-close>Close</button><button id="reload-log">Refresh</button>`,
+    wide: true
+  });
+  const pre = $('#app-log', modal);
+  const load = async () => {
+    pre.textContent = 'Loading…';
+    try {
+      const data = await api(`/api/apps/${encodeURIComponent(app.name)}/logs?role=${encodeURIComponent(active)}&lines=300`);
+      pre.textContent = data.logs || '(no logs yet)';
+      pre.scrollTop = pre.scrollHeight;
+    } catch (err) {
+      pre.textContent = err.message;
+    }
+  };
+  modal.querySelectorAll('[data-role]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      active = btn.dataset.role;
+      modal.querySelectorAll('[data-role]').forEach((b) => b.classList.toggle('active', b === btn));
+      load();
+    });
+  });
+  $('#reload-log', modal).addEventListener('click', load);
+  load();
+}
+
+$('#login-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const errorNode = $('#login-error');
+  errorNode.textContent = '';
+  try {
+    await api('/api/login', { method: 'POST', body: { password: $('#login-password').value } });
+    $('#login-password').value = '';
+    showApp();
+    await loadApps();
+  } catch (err) {
+    errorNode.textContent = err.message;
+  }
+});
+$('#logout-btn').addEventListener('click', async () => {
+  await fetch('/api/logout', { method: 'POST' });
+  showLogin();
+});
+$('#refresh-btn').addEventListener('click', () => loadApps());
+$('#add-btn').addEventListener('click', () => openAppForm());
+
+boot();
+</script>
+</body>
+</html>
