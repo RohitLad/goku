@@ -345,6 +345,27 @@ function envToText(env) {
   return Object.keys(env || {}).sort().map((key) => `${key}=${env[key]}`).join('\n');
 }
 
+function parseEnvText(text) {
+  const env = {};
+  for (const rawLine of String(text || '').replace(/\r\n/g, '\n').split('\n')) {
+    let line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    if (line.startsWith('export ') || line.startsWith('export\t')) line = line.slice(6).trim();
+    const idx = line.indexOf('=');
+    if (idx < 1) continue;
+    const key = line.slice(0, idx).trim();
+    let value = line.slice(idx + 1).trim();
+    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+      value = value.slice(1, -1);
+    } else {
+      const comment = value.search(/\s#/);
+      if (comment >= 0) value = value.slice(0, comment).trim();
+    }
+    env[key] = value;
+  }
+  return env;
+}
+
 const DEFAULT_ENV = `APP_ENV=production
 APP_DEBUG=false
 INERTIA_SSR=false
@@ -424,6 +445,7 @@ function openAppForm(app = null) {
         <label>Environment</label>
         <textarea name="env" rows="12" spellcheck="false">${esc(envText)}</textarea>
         <div class="hint">One <span class="mono">KEY=VALUE</span> per line. Stored in <span class="mono">goku.toml</span>; the app's <span class="mono">.env</span> is generated on deploy.</div>
+        <div class="hint">Import a .env file: <input type="file" id="env-file" accept=".env,text/plain"></div>
       </div>
       <div class="field">
         <label>Webhook secret</label>
@@ -436,6 +458,16 @@ function openAppForm(app = null) {
   const modal = openModal({ title: editing ? `Edit ${app.name}` : 'Add app', body, footer, wide: true });
 
   const form = $('#app-form', modal);
+  const envFileInput = $('#env-file', modal);
+  if (envFileInput) {
+    envFileInput.addEventListener('change', async () => {
+      const file = envFileInput.files && envFileInput.files[0];
+      if (!file) return;
+      const textarea = form.querySelector('textarea[name="env"]');
+      const merged = { ...envToObject(textarea.value), ...parseEnvText(await file.text()) };
+      textarea.value = envToText(merged);
+    });
+  }
   $('#save-app', modal).addEventListener('click', async () => {
     const errorNode = $('#form-error', modal);
     errorNode.textContent = '';

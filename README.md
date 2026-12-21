@@ -83,11 +83,10 @@ goku add my-app \
   --branch main \
   --domain app.example.com \
   --services web,queue,scheduler,ssr \
-  --env SOME_TOKEN=... \
-  --env APP_KEY=...
+  --env-file .env
 ```
 
-Useful flags: `--port 8101` (otherwise the next free port from 8100 is assigned), `--ssr-port 13715` (otherwise the next free SSR port from 13714 is assigned), `--webhook-secret ...` (enables GitHub push auto-deploy at `https://<domain>/hooks/github/<app>`).
+Useful flags: `--port 8101` (otherwise the next free port from 8100 is assigned), `--ssr-port 13715` (otherwise the next free SSR port from 13714 is assigned), `--webhook-secret ...` (enables GitHub push auto-deploy at `https://<domain>/hooks/github/<app>`). `--env-file` can be repeated (or `-` to read stdin) and `--env KEY=VALUE` overrides values from the file. Use `goku env import <app> <file|->`, `goku env set <app> KEY=VALUE...`, and `goku env show <app>` to update env later; the web UI's add/edit form also has a `.env` file picker.
 
 `goku add` fills production defaults into `goku.toml` (`APP_ENV=production`, `APP_DEBUG=false`, `INERTIA_SSR=false` unless `ssr` is selected, SQLite `DATABASE_URL`, database queue/cache/session, `SERVER_HOST=127.0.0.1`, `SERVER_PORT`, `APP_URL`, and a generated `APP_KEY` if missing). When `ssr` is selected, deploy forces `INERTIA_SSR=true` and `INERTIA_SSR_URL=http://127.0.0.1:<ssr_port>`. Edit everything in `goku.toml` or the UI; it is the single source of truth.
 
@@ -117,6 +116,9 @@ Builds are serialized so two deploys do not compete for RAM on a small VPS. The 
 goku list
 goku restart <app>
 goku logs <app> [web|queue|scheduler|ssr] [lines]
+goku env import <app> <file|->
+goku env set <app> KEY=VALUE...
+goku env show <app>
 goku remove <app>              # keeps shared/<app>/storage and SQLite data
 goku password [new-password]
 goku schedule                  # used by cron; runs schedule:run for scheduler apps

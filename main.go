@@ -5,11 +5,13 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
 	"runtime"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -54,6 +56,8 @@ func main() {
 		err = cmdLogs(configPath, args[1:])
 	case "remove":
 		err = cmdRemove(configPath, args[1:])
+	case "env":
+		err = cmdEnv(configPath, args[1:])
 	case "schedule":
 		err = cmdSchedule(configPath)
 	case "run":
@@ -103,11 +107,14 @@ func usage() {
 Usage:
   goku install                          prepare this VPS (Caddy, Go, Node, systemd, cron)
   goku serve                            run the web UI and API
-  goku add <name> --repo <url> [flags]  add an app (flags: --branch, --domain, --port, --ssr-port, --services, --env, --webhook-secret)
+  goku add <name> --repo <url> [flags]  add an app (flags: --branch, --domain, --port, --ssr-port, --services, --env-file, --env, --webhook-secret)
   goku list                             list apps
   goku deploy <name>                    pull, build, migrate, and activate an app
   goku restart <name>                   restart web, queue, and SSR services
   goku logs <name> [role] [lines]       show web, queue, scheduler, or ssr logs
+  goku env import <app> <file|->        merge KEY=VALUE pairs from a .env file
+  goku env set <app> KEY=VALUE...       set environment values for an app
+  goku env show <app>                   print an app's environment values
   goku remove <name>                    remove an app (shared storage is kept)
   goku password [new-password]          set or generate the admin password
   goku schedule                         run schedule:run for scheduler apps (cron)
@@ -199,6 +206,8 @@ func cmdAdd(configPath string, args []string) error {
 	webhookSecret := fs.String("webhook-secret", "", "GitHub webhook secret")
 	var env envFlags
 	fs.Var(&env, "env", "KEY=VALUE (repeatable)")
+	var envFiles envFlags
+	fs.Var(&envFiles, "env-file", "dotenv file to import (repeatable; - reads stdin)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -212,7 +221,10 @@ func cmdAdd(configPath string, args []string) error {
 	if err != nil {
 		return err
 	}
-	envMap := map[string]string{}
+	envMap, err := loadEnvInputs(envFiles)
+	if err != nil {
+		return err
+	}
 	for _, item := range env {
 		key, value, ok := strings.Cut(item, "=")
 		if !ok || strings.TrimSpace(key) == "" {
@@ -249,6 +261,101 @@ func splitServices(value string) []string {
 	}
 
 	return out
+}
+
+func loadEnvInputs(paths []string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, path := range paths {
+		var (
+			data []byte
+			err  error
+		)
+		if path == "-" {
+			data, err = io.ReadAll(os.Stdin)
+		} else {
+			data, err = os.ReadFile(path)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("reading env file %s: %w", path, err)
+		}
+		parsed, err := config.ParseEnv(data)
+		if err != nil {
+			return nil, fmt.Errorf("parsing env file %s: %w", path, err)
+		}
+		for key, value := range parsed {
+			out[key] = value
+		}
+	}
+
+	return out, nil
+}
+
+func cmdEnv(configPath string, args []string) error {
+	if len(args) < 2 {
+		return errors.New("usage: goku env <import|set|show> <app> [args]")
+	}
+	action, name := args[0], args[1]
+	rest := args[2:]
+	cfg, err := loadConfig(configPath)
+	if err != nil {
+		return err
+	}
+	app, ok := cfg.Apps[name]
+	if !ok {
+		return fmt.Errorf("app %s not found", name)
+	}
+	if app.Env == nil {
+		app.Env = map[string]string{}
+	}
+	switch action {
+	case "import":
+		if len(rest) != 1 {
+			return errors.New("usage: goku env import <app> <file|->")
+		}
+		values, err := loadEnvInputs(rest)
+		if err != nil {
+			return err
+		}
+		for key, value := range values {
+			app.Env[key] = value
+		}
+		if err := cfg.Update(configPath, app); err != nil {
+			return err
+		}
+		fmt.Printf("Imported %d env values into %s\n", len(values), name)
+	case "set":
+		if len(rest) == 0 {
+			return errors.New("usage: goku env set <app> KEY=VALUE...")
+		}
+		for _, item := range rest {
+			key, value, ok := strings.Cut(item, "=")
+			key = strings.TrimSpace(key)
+			if !ok || key == "" {
+				return fmt.Errorf("invalid assignment %q: expected KEY=VALUE", item)
+			}
+			app.Env[key] = value
+		}
+		if err := cfg.Update(configPath, app); err != nil {
+			return err
+		}
+		fmt.Printf("Updated %s (%d values set)\n", name, len(rest))
+	case "show":
+		if len(rest) != 0 {
+			return errors.New("usage: goku env show <app>")
+		}
+		keys := make([]string, 0, len(app.Env))
+		for key := range app.Env {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		for _, key := range keys {
+			fmt.Printf("%s=%s\n", key, app.Env[key])
+		}
+	default:
+		return fmt.Errorf("unknown env action %q (use import, set, or show)", action)
+	}
+
+	return nil
 }
 
 func cmdList(configPath string) error {
