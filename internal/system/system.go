@@ -171,7 +171,7 @@ func Activate(ctx context.Context, cfg *config.Config, app *config.App, release 
 
 // SyncAppUnits enables and restarts selected roles, and disables removed ones.
 func SyncAppUnits(ctx context.Context, cfg *config.Config, app *config.App, log func(string)) error {
-	for _, role := range []string{config.ServiceWeb, config.ServiceQueue} {
+	for _, role := range []string{config.ServiceWeb, config.ServiceQueue, config.ServiceSSR} {
 		unit := UnitName(app.Name, role)
 		if app.HasService(role) {
 			if err := systemctl(ctx, log, "enable", unit); err != nil {
@@ -188,9 +188,9 @@ func SyncAppUnits(ctx context.Context, cfg *config.Config, app *config.App, log 
 	return nil
 }
 
-// RestartApp restarts the enabled web and queue units for an app.
+// RestartApp restarts the enabled web, queue, and SSR units for an app.
 func RestartApp(ctx context.Context, cfg *config.Config, app *config.App, log func(string)) error {
-	for _, role := range []string{config.ServiceWeb, config.ServiceQueue} {
+	for _, role := range []string{config.ServiceWeb, config.ServiceQueue, config.ServiceSSR} {
 		if !app.HasService(role) {
 			continue
 		}
@@ -345,7 +345,7 @@ func RunSchedules(ctx context.Context, cfg *config.Config, log func(string)) err
 	return errors.Join(errs...)
 }
 
-// RunInstance is the systemd entrypoint: goku run <app>-<web|queue|schedule>.
+// RunInstance is the systemd entrypoint: goku run <app>-<web|queue|schedule|ssr>.
 func RunInstance(instance string) error {
 	idx := strings.LastIndex(instance, "-")
 	if idx <= 0 || idx == len(instance)-1 {
@@ -360,6 +360,9 @@ func RunInstance(instance string) error {
 	dir := filepath.Join(root, "current", app)
 	if err := os.Chdir(dir); err != nil {
 		return err
+	}
+	if role == config.ServiceSSR {
+		return runSSRInstance(root, app, dir)
 	}
 	exe := filepath.Join(dir, "app")
 	var args []string
@@ -382,7 +385,7 @@ func AppLogs(ctx context.Context, cfg *config.Config, name, role string, lines i
 		lines = 200
 	}
 	switch role {
-	case config.ServiceWeb, config.ServiceQueue:
+	case config.ServiceWeb, config.ServiceQueue, config.ServiceSSR:
 		args := []string{"-u", UnitName(name, role), "-n", strconv.Itoa(lines), "--no-pager", "-q", "-o", "cat"}
 		cmd := exec.CommandContext(ctx, "journalctl", args...)
 		out, err := cmd.CombinedOutput()
@@ -420,7 +423,7 @@ func scheduleLogs(cfg *config.Config, name string, lines int) string {
 // SystemStatus returns systemd status for each configured role.
 func SystemStatus(ctx context.Context, cfg *config.Config, app *config.App) map[string]string {
 	status := map[string]string{}
-	for _, role := range []string{config.ServiceWeb, config.ServiceQueue} {
+	for _, role := range []string{config.ServiceWeb, config.ServiceQueue, config.ServiceSSR} {
 		if !app.HasService(role) {
 			status[role] = "disabled"
 			continue

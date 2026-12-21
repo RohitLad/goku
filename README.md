@@ -10,7 +10,7 @@ Goku manages a folder of app repositories, builds them on the server, runs them 
 /srv/goku/
   goku.toml                    # the only config file: server + apps + env
   apps/<app>/                  # git checkout of each app
-  releases/<app>/<version>/    # built release (app binary + public/)
+  releases/<app>/<version>/    # built release (app binary + public/ + SSR bundle when enabled)
   current/<app> -> releases/... # live release symlink
   shared/<app>/
     .env                       # generated from goku.toml
@@ -24,6 +24,7 @@ Each app can run any subset of these services:
 - `web` — `./app` on `127.0.0.1:<port>`, reverse-proxied by Caddy to its domain
 - `queue` — `./app queue:work` as a systemd service
 - `scheduler` — `./app schedule:run` every minute from one shared cron entry
+- `ssr` — optional `node bootstrap/ssr/app.js` Inertia SSR renderer on `127.0.0.1:<ssr_port>` (default port 13714; opt-in)
 
 Systemd uses one template unit (`goku-app@.service`), so adding an app creates no new systemd or Caddy config files. Goku writes one small Caddy fragment per app into `/etc/caddy/apps/` and reloads Caddy.
 
@@ -81,14 +82,14 @@ goku add my-app \
   --repo git@github.com:you/my-app.git \
   --branch main \
   --domain app.example.com \
-  --services web,queue,scheduler \
+  --services web,queue,scheduler,ssr \
   --env SOME_TOKEN=... \
   --env APP_KEY=...
 ```
 
-Useful flags: `--port 8101` (otherwise the next free port from 8100 is assigned), `--webhook-secret ...` (enables GitHub push auto-deploy at `https://<domain>/hooks/github/<app>`).
+Useful flags: `--port 8101` (otherwise the next free port from 8100 is assigned), `--ssr-port 13715` (otherwise the next free SSR port from 13714 is assigned), `--webhook-secret ...` (enables GitHub push auto-deploy at `https://<domain>/hooks/github/<app>`).
 
-`goku add` fills production defaults into `goku.toml` (`APP_ENV=production`, `APP_DEBUG=false`, `INERTIA_SSR=false`, SQLite `DATABASE_URL`, database queue/cache/session, `SERVER_HOST=127.0.0.1`, `SERVER_PORT`, `APP_URL`, and a generated `APP_KEY` if missing). Edit everything in `goku.toml` or the UI; it is the single source of truth.
+`goku add` fills production defaults into `goku.toml` (`APP_ENV=production`, `APP_DEBUG=false`, `INERTIA_SSR=false` unless `ssr` is selected, SQLite `DATABASE_URL`, database queue/cache/session, `SERVER_HOST=127.0.0.1`, `SERVER_PORT`, `APP_URL`, and a generated `APP_KEY` if missing). When `ssr` is selected, deploy forces `INERTIA_SSR=true` and `INERTIA_SSR_URL=http://127.0.0.1:<ssr_port>`. Edit everything in `goku.toml` or the UI; it is the single source of truth.
 
 ## Deploying
 
@@ -99,12 +100,14 @@ goku deploy my-app
 A deploy:
 
 1. Clones or fetches the configured branch into `apps/<app>`
-2. Builds the frontend if `package.json` exists, detecting `bun.lock`, `pnpm-lock.yaml`, `yarn.lock`, or `package-lock.json` and running the `build` script
+2. Builds the frontend if `package.json` exists, detecting `bun.lock`, `pnpm-lock.yaml`, `yarn.lock`, or `package-lock.json` and running the `build` script (`build:ssr` when the `ssr` service is enabled, and fails if `bootstrap/ssr/app.js` is missing)
 3. Builds the static Go binary (`CGO_ENABLED=0 go build -trimpath -ldflags="-s -w"`) using a shared Go cache
-4. Copies `public/` into a new release directory
+4. Copies `public/` into a new release directory, plus `bootstrap/ssr/` and `node_modules/` when `ssr` is enabled
 5. Generates `shared/<app>/.env` from `goku.toml` and links `.env` + `storage/`
 6. Runs `./app migrate --force` as the app user
-7. Switches `current/<app>`, enables/restarts the selected systemd services, updates Caddy, and keeps the 5 newest releases
+7. Switches `current/<app>`, enables/restarts the selected systemd services (including `ssr`), updates Caddy, and keeps the 5 newest releases
+
+For `ssr`, Goku runs `node bootstrap/ssr/app.js` in `current/<app>` as `app_user`. A small preload shim binds the renderer to `127.0.0.1` and the app's `ssr_port` (Laravel Go's default Vite setup otherwise hardcodes `0.0.0.0:13714`), so multiple apps can run SSR on one VPS.
 
 Builds are serialized so two deploys do not compete for RAM on a small VPS. The old release keeps serving until the new one builds and migrates successfully.
 
@@ -113,7 +116,7 @@ Builds are serialized so two deploys do not compete for RAM on a small VPS. The 
 ```shell
 goku list
 goku restart <app>
-goku logs <app> [web|queue|scheduler] [lines]
+goku logs <app> [web|queue|scheduler|ssr] [lines]
 goku remove <app>              # keeps shared/<app>/storage and SQLite data
 goku password [new-password]
 goku schedule                  # used by cron; runs schedule:run for scheduler apps
@@ -147,7 +150,8 @@ repo = "git@github.com:you/my-app.git"
 branch = "main"
 domain = "app.example.com"
 port = 8100
-services = ["web", "queue", "scheduler"]
+ssr_port = 13714                   # only when "ssr" is in services
+services = ["web", "queue", "scheduler"] # add "ssr" for Inertia SSR
 webhook_secret = ""
 
 [apps.my-app.env]

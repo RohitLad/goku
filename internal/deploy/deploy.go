@@ -96,6 +96,11 @@ func (d *Deployer) Deploy(ctx context.Context, name string) (release string, err
 	if err := copyPublic(d.Cfg.AppDir(app.Name), release); err != nil {
 		return "", err
 	}
+	if app.HasService(config.ServiceSSR) {
+		if err := copySSR(d.Cfg.AppDir(app.Name), release); err != nil {
+			return "", err
+		}
+	}
 	if err := d.Ops.WriteEnv(d.Cfg, app); err != nil {
 		return "", fmt.Errorf("writing env: %w", err)
 	}
@@ -198,10 +203,23 @@ func (d *Deployer) buildFrontend(ctx context.Context, app *config.App) error {
 	if err := d.runTool(ctx, repoDir, pm, pm.install...); err != nil {
 		return fmt.Errorf("installing dependencies: %w", err)
 	}
-	if pkg.Scripts["build"] != "" {
-		d.logf("Building frontend")
-		if err := d.runTool(ctx, repoDir, pm, pm.build...); err != nil {
+	script := ""
+	buildArgs := pm.build
+	if app.HasService(config.ServiceSSR) && pkg.Scripts["build:ssr"] != "" {
+		script = "build:ssr"
+		buildArgs = []string{"run", script}
+	} else if pkg.Scripts["build"] != "" {
+		script = "build"
+	}
+	if script != "" {
+		d.logf("Building frontend (%s)", script)
+		if err := d.runTool(ctx, repoDir, pm, buildArgs...); err != nil {
 			return fmt.Errorf("building frontend: %w", err)
+		}
+	}
+	if app.HasService(config.ServiceSSR) {
+		if _, err := os.Stat(filepath.Join(repoDir, "bootstrap", "ssr", "app.js")); err != nil {
+			return fmt.Errorf("ssr service requires bootstrap/ssr/app.js after build: %w", err)
 		}
 	}
 
@@ -300,6 +318,20 @@ func copyPublic(repoDir, release string) error {
 		return nil
 	}
 	return copyDir(src, filepath.Join(release, "public"))
+}
+
+func copySSR(repoDir, release string) error {
+	for _, name := range []string{"bootstrap/ssr", "node_modules"} {
+		src := filepath.Join(repoDir, filepath.FromSlash(name))
+		if _, err := os.Stat(src); err != nil {
+			return fmt.Errorf("copying %s into release: %w", name, err)
+		}
+		if err := copyDir(src, filepath.Join(release, filepath.FromSlash(name))); err != nil {
+			return fmt.Errorf("copying %s into release: %w", name, err)
+		}
+	}
+
+	return nil
 }
 
 func copyDir(src, dst string) error {

@@ -25,6 +25,7 @@ const (
 	DefaultGoVersion = "1.27.4"
 	DefaultNodeMajor = "24"
 	FirstAppPort     = 8100
+	FirstSSRPort     = 13714
 )
 
 var (
@@ -37,9 +38,13 @@ const (
 	ServiceWeb       = "web"
 	ServiceQueue     = "queue"
 	ServiceScheduler = "scheduler"
+	ServiceSSR       = "ssr"
 )
 
-var AllServices = []string{ServiceWeb, ServiceQueue, ServiceScheduler}
+var (
+	AllServices     = []string{ServiceWeb, ServiceQueue, ServiceScheduler, ServiceSSR}
+	DefaultServices = []string{ServiceWeb, ServiceQueue, ServiceScheduler}
+)
 
 // Config is the single file that configures Goku and every app it manages.
 type Config struct {
@@ -66,6 +71,7 @@ type App struct {
 	Branch        string            `toml:"branch"`
 	Domain        string            `toml:"domain"`
 	Port          int               `toml:"port"`
+	SSRPort       int               `toml:"ssr_port"`
 	Services      []string          `toml:"services"`
 	Env           map[string]string `toml:"env"`
 	WebhookSecret string            `toml:"webhook_secret"`
@@ -149,11 +155,21 @@ func (c *Config) fillDefaults() {
 		}
 		app.Domain = NormalizeDomain(app.Domain)
 		if app.Services == nil {
-			app.Services = append([]string(nil), AllServices...)
+			app.Services = append([]string(nil), DefaultServices...)
 		}
 		if app.Env == nil {
 			app.Env = map[string]string{}
 		}
+	}
+	names := make([]string, 0, len(c.Apps))
+	for name, app := range c.Apps {
+		if app != nil && app.HasService(ServiceSSR) && app.SSRPort == 0 {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		c.Apps[name].SSRPort = c.NextSSRPortFor(name)
 	}
 }
 
@@ -221,6 +237,12 @@ func (c *Config) Validate() error {
 			}
 			ports[app.Port] = name
 		}
+		if app.SSRPort != 0 {
+			if other, ok := ports[app.SSRPort]; ok {
+				return fmt.Errorf("port %d is used by both %s and %s ssr", app.SSRPort, other, name)
+			}
+			ports[app.SSRPort] = name + " ssr"
+		}
 	}
 
 	return nil
@@ -253,6 +275,9 @@ func (a *App) Validate(name string) error {
 	if a.HasService(ServiceWeb) && a.Domain == "" {
 		return fmt.Errorf("app %s: a domain is required when the web service is enabled", name)
 	}
+	if a.HasService(ServiceSSR) && !a.HasService(ServiceWeb) {
+		return fmt.Errorf("app %s: the ssr service requires the web service", name)
+	}
 	if a.Domain != "" && !domainPattern.MatchString(a.Domain) {
 		return fmt.Errorf("app %s: invalid domain %q", name, a.Domain)
 	}
@@ -261,6 +286,15 @@ func (a *App) Validate(name string) error {
 	}
 	if a.Port > 0 && a.Port < 1024 {
 		return fmt.Errorf("app %s: port %d is reserved; use a port >= 1024", name, a.Port)
+	}
+	if a.SSRPort < 0 || a.SSRPort > 65535 {
+		return fmt.Errorf("app %s: invalid ssr port %d", name, a.SSRPort)
+	}
+	if a.SSRPort > 0 && a.SSRPort < 1024 {
+		return fmt.Errorf("app %s: ssr port %d is reserved; use a port >= 1024", name, a.SSRPort)
+	}
+	if a.HasService(ServiceSSR) && a.SSRPort == 0 {
+		return fmt.Errorf("app %s: ssr_port is required when the ssr service is enabled", name)
 	}
 
 	return nil
@@ -278,7 +312,7 @@ func (c *Config) Add(path string, app *App) error {
 	app.Branch = cmpOr(strings.TrimSpace(app.Branch), "main")
 	app.Domain = NormalizeDomain(app.Domain)
 	if len(app.Services) == 0 {
-		app.Services = append([]string(nil), AllServices...)
+		app.Services = append([]string(nil), DefaultServices...)
 	}
 	app.Services = NormalizeServices(app.Services)
 	if app.Env == nil {
@@ -286,6 +320,9 @@ func (c *Config) Add(path string, app *App) error {
 	}
 	if app.Port == 0 {
 		app.Port = c.NextPort()
+	}
+	if app.HasService(ServiceSSR) && app.SSRPort == 0 {
+		app.SSRPort = c.NextSSRPortFor(app.Name)
 	}
 	if err := app.Validate(app.Name); err != nil {
 		return err
@@ -323,6 +360,9 @@ func (c *Config) Update(path string, app *App) error {
 	}
 	if app.Port == 0 {
 		app.Port = c.NextPortFor(app.Name)
+	}
+	if app.HasService(ServiceSSR) && app.SSRPort == 0 {
+		app.SSRPort = c.NextSSRPortFor(app.Name)
 	}
 	if err := app.Validate(app.Name); err != nil {
 		return err
@@ -392,6 +432,9 @@ func (c *Config) NextPortFor(skip string) int {
 		if app.Port > 0 {
 			used[app.Port] = true
 		}
+		if app.SSRPort > 0 {
+			used[app.SSRPort] = true
+		}
 	}
 	for port := FirstAppPort; port <= 65000; port++ {
 		if !used[port] {
@@ -400,6 +443,34 @@ func (c *Config) NextPortFor(skip string) int {
 	}
 
 	return FirstAppPort
+}
+
+// NextSSRPortFor returns the first free SSR port starting at FirstSSRPort.
+func (c *Config) NextSSRPortFor(skip string) int {
+	used := map[int]bool{}
+	if _, port, err := net.SplitHostPort(c.Listen); err == nil {
+		if p, err := strconv.Atoi(port); err == nil {
+			used[p] = true
+		}
+	}
+	for name, app := range c.Apps {
+		if name == skip || app == nil {
+			continue
+		}
+		if app.Port > 0 {
+			used[app.Port] = true
+		}
+		if app.SSRPort > 0 {
+			used[app.SSRPort] = true
+		}
+	}
+	for port := FirstSSRPort; port <= 65000; port++ {
+		if !used[port] {
+			return port
+		}
+	}
+
+	return FirstSSRPort
 }
 
 // NormalizeDomain accepts a domain or URL and returns a bare lowercase host.
@@ -441,6 +512,12 @@ func defaultEnvValues(app *App, appKey string) map[string]string {
 		"SESSION_DRIVER":   "database",
 		"DATABASE_URL":     "sqlite:storage/database.sqlite",
 	}
+	if app.HasService(ServiceSSR) {
+		env["INERTIA_SSR"] = "true"
+		if app.SSRPort > 0 {
+			env["INERTIA_SSR_URL"] = "http://127.0.0.1:" + strconv.Itoa(app.SSRPort)
+		}
+	}
 	if appKey != "" {
 		env["APP_KEY"] = appKey
 	}
@@ -471,6 +548,12 @@ func (a *App) EffectiveEnv() map[string]string {
 	}
 	if a.Domain != "" && strings.TrimSpace(env["APP_URL"]) == "" {
 		env["APP_URL"] = "https://" + a.Domain
+	}
+	if a.HasService(ServiceSSR) {
+		env["INERTIA_SSR"] = "true"
+		if a.SSRPort > 0 {
+			env["INERTIA_SSR_URL"] = "http://127.0.0.1:" + strconv.Itoa(a.SSRPort)
+		}
 	}
 
 	return env

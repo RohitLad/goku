@@ -279,7 +279,7 @@ function renderApps() {
   cards.innerHTML = state.apps.map((app) => {
     const domain = app.domain ? `<a href="https://${esc(app.domain)}" target="_blank" rel="noreferrer">${esc(app.domain)}</a>` : 'no web domain';
     const pills = [];
-    for (const role of ['web', 'queue', 'scheduler']) {
+    for (const role of ['web', 'queue', 'scheduler', 'ssr']) {
       if (!app.services.includes(role)) continue;
       const status = app.status?.[role] || 'unknown';
       pills.push(`<span class="pill ${statusClass(status)}">${esc(role)}: ${esc(status)}</span>`);
@@ -383,6 +383,7 @@ function openAppForm(app = null) {
     : `<div class="hint">Optional: add a GitHub webhook (push event) to deploy on push.</div>`;
   const body = `
     <form id="app-form">
+      <input type="hidden" name="ssr_port" value="${esc(app?.ssr_port ?? 0)}">
       <div class="row">
         <div class="field">
           <label>Name</label>
@@ -413,7 +414,7 @@ function openAppForm(app = null) {
         <div class="field">
           <label>Services</label>
           <div class="checks">
-            ${['web', 'queue', 'scheduler'].map((role) => `
+            ${['web', 'queue', 'scheduler', 'ssr'].map((role) => `
               <label><input type="checkbox" name="services" value="${role}" ${services.includes(role) ? 'checked' : ''}> ${role}</label>
             `).join('')}
           </div>
@@ -445,6 +446,7 @@ function openAppForm(app = null) {
       branch: formData.get('branch'),
       domain: formData.get('domain'),
       port: Number(formData.get('port') || 0),
+      ssr_port: Number(formData.get('ssr_port') || 0),
       services: formData.getAll('services'),
       env: envToObject(formData.get('env') || ''),
       webhook_secret: formData.get('webhook_secret') || ''
@@ -534,7 +536,7 @@ async function deleteApp(app) {
 }
 
 function openLogs(app) {
-  const roles = ['web', 'queue', 'scheduler'].filter((role) => app.services.includes(role));
+  const roles = ['web', 'queue', 'scheduler', 'ssr'].filter((role) => app.services.includes(role));
   if (!roles.length) { toast('No services selected', true); return; }
   let active = roles[0];
   const tabs = roles.map((role) => `<button class="small ${role === active ? 'active' : ''}" data-role="${role}">${role}</button>`).join('');

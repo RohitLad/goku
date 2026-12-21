@@ -240,6 +240,7 @@ type appView struct {
 	Branch        string            `json:"branch"`
 	Domain        string            `json:"domain"`
 	Port          int               `json:"port"`
+	SSRPort       int               `json:"ssr_port"`
 	Services      []string          `json:"services"`
 	Env           map[string]string `json:"env"`
 	WebhookSecret string            `json:"webhook_secret"`
@@ -255,6 +256,7 @@ func (s *Server) appView(cfg *config.Config, app *config.App) appView {
 		Branch:        app.Branch,
 		Domain:        app.Domain,
 		Port:          app.Port,
+		SSRPort:       app.SSRPort,
 		Services:      app.Services,
 		Env:           app.Env,
 		WebhookSecret: app.WebhookSecret,
@@ -301,6 +303,7 @@ type appInput struct {
 	Branch        string            `json:"branch"`
 	Domain        string            `json:"domain"`
 	Port          int               `json:"port"`
+	SSRPort       int               `json:"ssr_port"`
 	Services      []string          `json:"services"`
 	Env           map[string]string `json:"env"`
 	WebhookSecret string            `json:"webhook_secret"`
@@ -313,6 +316,7 @@ func (in appInput) app(name string) *config.App {
 		Branch:        strings.TrimSpace(in.Branch),
 		Domain:        in.Domain,
 		Port:          in.Port,
+		SSRPort:       in.SSRPort,
 		Services:      in.Services,
 		Env:           cleanEnv(in.Env),
 		WebhookSecret: strings.TrimSpace(in.WebhookSecret),

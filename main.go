@@ -58,7 +58,7 @@ func main() {
 		err = cmdSchedule(configPath)
 	case "run":
 		if len(args) != 2 {
-			err = errors.New("usage: goku run <app>-<web|queue|schedule>")
+			err = errors.New("usage: goku run <app>-<web|queue|schedule|ssr>")
 		} else {
 			err = system.RunInstance(args[1])
 		}
@@ -103,11 +103,11 @@ func usage() {
 Usage:
   goku install                          prepare this VPS (Caddy, Go, Node, systemd, cron)
   goku serve                            run the web UI and API
-  goku add <name> --repo <url> [flags]  add an app (flags: --branch, --domain, --port, --services, --env, --webhook-secret)
+  goku add <name> --repo <url> [flags]  add an app (flags: --branch, --domain, --port, --ssr-port, --services, --env, --webhook-secret)
   goku list                             list apps
   goku deploy <name>                    pull, build, migrate, and activate an app
-  goku restart <name>                   restart web and queue services
-  goku logs <name> [role] [lines]       show web, queue, or scheduler logs
+  goku restart <name>                   restart web, queue, and SSR services
+  goku logs <name> [role] [lines]       show web, queue, scheduler, or ssr logs
   goku remove <name>                    remove an app (shared storage is kept)
   goku password [new-password]          set or generate the admin password
   goku schedule                         run schedule:run for scheduler apps (cron)
@@ -194,7 +194,8 @@ func cmdAdd(configPath string, args []string) error {
 	branch := fs.String("branch", "main", "git branch")
 	domain := fs.String("domain", "", "public domain (required for web service)")
 	port := fs.Int("port", 0, "localhost port (0 picks the next free port)")
-	services := fs.String("services", "web,queue,scheduler", "comma-separated services: web,queue,scheduler")
+	ssrPort := fs.Int("ssr-port", 0, "SSR renderer port (0 picks the next free port)")
+	services := fs.String("services", "web,queue,scheduler", "comma-separated services: web,queue,scheduler,ssr")
 	webhookSecret := fs.String("webhook-secret", "", "GitHub webhook secret")
 	var env envFlags
 	fs.Var(&env, "env", "KEY=VALUE (repeatable)")
@@ -225,6 +226,7 @@ func cmdAdd(configPath string, args []string) error {
 		Branch:        *branch,
 		Domain:        *domain,
 		Port:          *port,
+		SSRPort:       *ssrPort,
 		Services:      splitServices(*services),
 		Env:           envMap,
 		WebhookSecret: *webhookSecret,
