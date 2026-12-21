@@ -244,6 +244,7 @@ type appView struct {
 	Services      []string          `json:"services"`
 	Env           map[string]string `json:"env"`
 	WebhookSecret string            `json:"webhook_secret"`
+	SSHKey        string            `json:"ssh_key"`
 	Current       string            `json:"current"`
 	Status        map[string]string `json:"status"`
 	Deploy        *Job              `json:"deploy,omitempty"`
@@ -260,6 +261,7 @@ func (s *Server) appView(cfg *config.Config, app *config.App) appView {
 		Services:      app.Services,
 		Env:           app.Env,
 		WebhookSecret: app.WebhookSecret,
+		SSHKey:        app.SSHKey,
 		Status:        system.SystemStatus(context.Background(), cfg, app),
 	}
 	if view.Env == nil {
@@ -307,6 +309,7 @@ type appInput struct {
 	Services      []string          `json:"services"`
 	Env           map[string]string `json:"env"`
 	WebhookSecret string            `json:"webhook_secret"`
+	SSHKey        string            `json:"ssh_key"`
 }
 
 func (in appInput) app(name string) *config.App {
@@ -320,6 +323,7 @@ func (in appInput) app(name string) *config.App {
 		Services:      in.Services,
 		Env:           cleanEnv(in.Env),
 		WebhookSecret: strings.TrimSpace(in.WebhookSecret),
+		SSHKey:        strings.TrimSpace(in.SSHKey),
 	}
 }
 

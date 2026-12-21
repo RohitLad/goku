@@ -61,7 +61,7 @@ On Linux, CLI commands that manage the server (`install`, `update`, `add`, `list
 
 To update an existing install, run `sudo goku update` (defaults to `main`) or `sudo goku update <tag>`. It downloads the source on the server, rebuilds the binary, replaces `/usr/local/bin/goku`, and runs the idempotent `goku install` to sync systemd units and restart Goku. Re-running `install.sh` still works for a fresh install.
 
-For private repositories, add an SSH deploy key to the server's root account (Goku clones and builds as root), or use an HTTPS URL with a token. `goku install` and deploy automatically add GitHub's published host keys to `/root/.ssh/known_hosts`, and git falls back to `StrictHostKeyChecking=accept-new`.
+For private repositories, Goku clones and builds as `root`. Run `goku ssh-key` to show an existing root key or generate `/root/.ssh/id_ed25519`, then add the printed public key to GitHub (account SSH keys or the repository's deploy key). You can also set a per-app `ssh_key = "/root/.ssh/some-key"` path. `goku install` and deploys automatically add GitHub's published host keys to `/root/.ssh/known_hosts`, and git falls back to `StrictHostKeyChecking=accept-new`.
 
 ## Security and existing servers
 
@@ -125,6 +125,7 @@ goku env set <app> KEY=VALUE...
 goku env show <app>
 goku remove <app>              # keeps shared/<app>/storage and SQLite data
 goku password [new-password]
+goku ssh-key [path]            # show or generate the root SSH deploy key
 goku schedule                  # used by cron; runs schedule:run for scheduler apps
 goku version
 goku update [ref]              # rebuild and update Goku from GitHub (default main)
@@ -161,6 +162,7 @@ port = 8100
 ssr_port = 13714                   # only when "ssr" is in services
 services = ["web", "queue", "scheduler"] # add "ssr" for Inertia SSR
 webhook_secret = ""
+ssh_key = ""                       # optional: private key path for SSH clones
 
 [apps.my-app.env]
 APP_ENV = "production"

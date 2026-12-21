@@ -153,8 +153,8 @@ func (d *Deployer) syncRepo(ctx context.Context, app *config.App) (string, error
 		if err := os.MkdirAll(filepath.Dir(repoDir), 0o755); err != nil {
 			return "", err
 		}
-		if err := d.run(ctx, d.Cfg.Root, gitEnv(), "git", "clone", "--branch", app.Branch, app.Repo, repoDir); err != nil {
-			return "", fmt.Errorf("clone: %w", err)
+		if err := d.run(ctx, d.Cfg.Root, gitEnv(app), "git", "clone", "--branch", app.Branch, app.Repo, repoDir); err != nil {
+			return "", fmt.Errorf("clone: %w%s", err, sshRepoHint(app))
 		}
 	} else if err != nil {
 		return "", err
@@ -163,8 +163,8 @@ func (d *Deployer) syncRepo(ctx context.Context, app *config.App) (string, error
 		if err := d.run(ctx, repoDir, nil, "git", "remote", "set-url", "origin", app.Repo); err != nil {
 			_ = d.run(ctx, repoDir, nil, "git", "remote", "add", "origin", app.Repo)
 		}
-		if err := d.run(ctx, repoDir, gitEnv(), "git", "fetch", "--prune", "origin", app.Branch); err != nil {
-			return "", fmt.Errorf("fetch: %w", err)
+		if err := d.run(ctx, repoDir, gitEnv(app), "git", "fetch", "--prune", "origin", app.Branch); err != nil {
+			return "", fmt.Errorf("fetch: %w%s", err, sshRepoHint(app))
 		}
 		if err := d.run(ctx, repoDir, nil, "git", "checkout", "-q", "-B", app.Branch, "FETCH_HEAD"); err != nil {
 			return "", fmt.Errorf("checkout: %w", err)
@@ -306,13 +306,29 @@ func (d *Deployer) buildGo(ctx context.Context, app *config.App, release string)
 	return nil
 }
 
-func gitEnv() []string {
+func gitEnv(app *config.App) []string {
 	env := os.Environ()
 	if os.Getenv("GIT_SSH_COMMAND") == "" && os.Getenv("GIT_SSH") == "" {
-		env = append(env, "GIT_SSH_COMMAND=ssh -o StrictHostKeyChecking=accept-new")
+		cmd := "ssh -o StrictHostKeyChecking=accept-new"
+		if app != nil && strings.TrimSpace(app.SSHKey) != "" {
+			cmd += " -i " + shellQuote(strings.TrimSpace(app.SSHKey)) + " -o IdentitiesOnly=yes"
+		}
+		env = append(env, "GIT_SSH_COMMAND="+cmd)
 	}
 
 	return env
+}
+
+func shellQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
+}
+
+func sshRepoHint(app *config.App) string {
+	if strings.HasPrefix(app.Repo, "git@") || strings.HasPrefix(app.Repo, "ssh://") {
+		return " (SSH auth failed: Goku clones as root; run 'goku ssh-key' and add the printed key to GitHub, or set ssh_key)"
+	}
+
+	return ""
 }
 
 func (d *Deployer) buildEnv() []string {

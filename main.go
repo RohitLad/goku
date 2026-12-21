@@ -75,6 +75,8 @@ func main() {
 		}
 	case "password":
 		err = cmdPassword(configPath, args[1:])
+	case "ssh-key":
+		err = cmdSSHKey(args[1:])
 	case "version":
 		fmt.Println(versionString())
 	case "update":
@@ -93,7 +95,7 @@ func main() {
 
 func commandRequiresRoot(command string) bool {
 	switch command {
-	case "install", "update", "add", "list", "deploy", "restart", "logs", "remove", "env", "password", "serve":
+	case "install", "update", "add", "list", "deploy", "restart", "logs", "remove", "env", "password", "ssh-key", "serve":
 		return true
 	default:
 		return false
@@ -154,7 +156,7 @@ func usage() {
 Usage:
   goku install                          prepare this VPS (Caddy, Go, Node, systemd, cron)
   goku serve                            run the web UI and API
-  goku add <name> --repo <url> [flags]  add an app (flags: --branch, --domain, --port, --ssr-port, --services, --env-file, --env, --webhook-secret)
+  goku add <name> --repo <url> [flags]  add an app (flags: --branch, --domain, --port, --ssr-port, --services, --env-file, --env, --webhook-secret, --ssh-key)
   goku list                             list apps
   goku deploy <name>                    pull, build, migrate, and activate an app
   goku restart <name>                   restart web, queue, and SSR services
@@ -164,6 +166,7 @@ Usage:
   goku env show <app>                   print an app's environment values
   goku remove <name>                    remove an app (shared storage is kept)
   goku password [new-password]          set or generate the admin password
+  goku ssh-key [path]                   show or generate an SSH deploy key for private repos
   goku schedule                         run schedule:run for scheduler apps (cron)
   goku version                          print the Goku version
   goku update [ref]                     rebuild and update Goku from GitHub (default main)
@@ -253,6 +256,7 @@ func cmdAdd(configPath string, args []string) error {
 	ssrPort := fs.Int("ssr-port", 0, "SSR renderer port (0 picks the next free port)")
 	services := fs.String("services", "web,queue,scheduler", "comma-separated services: web,queue,scheduler,ssr")
 	webhookSecret := fs.String("webhook-secret", "", "GitHub webhook secret")
+	sshKey := fs.String("ssh-key", "", "private SSH key path for git clones")
 	var env envFlags
 	fs.Var(&env, "env", "KEY=VALUE (repeatable)")
 	var envFiles envFlags
@@ -291,12 +295,42 @@ func cmdAdd(configPath string, args []string) error {
 		Services:      splitServices(*services),
 		Env:           envMap,
 		WebhookSecret: *webhookSecret,
+		SSHKey:        strings.TrimSpace(*sshKey),
 	}
 	if err := cfg.Add(configPath, app); err != nil {
 		return err
 	}
 	fmt.Printf("Added %s (port %d, services: %s)\n", app.Name, app.Port, strings.Join(app.Services, ", "))
 	fmt.Printf("Deploy it with: goku deploy %s\n", app.Name)
+
+	return nil
+}
+
+func cmdSSHKey(args []string) error {
+	if len(args) > 1 {
+		return errors.New("usage: goku ssh-key [path]")
+	}
+	path := ""
+	if len(args) == 1 {
+		path = args[0]
+	}
+	keyPath, pub, created, err := system.EnsureSSHKey(path)
+	if err != nil {
+		return err
+	}
+	if err := system.EnsureGitHubKnownHosts(context.Background()); err != nil {
+		fmt.Fprintf(os.Stderr, "Warning: could not add GitHub SSH host keys: %v\n", err)
+	}
+	if created {
+		fmt.Printf("Generated SSH key: %s\n", keyPath)
+	} else {
+		fmt.Printf("Using SSH key: %s\n", keyPath)
+	}
+	fmt.Println("Add this public key to GitHub (account SSH keys or repository deploy keys):")
+	fmt.Println(pub)
+	if keyPath != "/root/.ssh/id_ed25519" && keyPath != "/root/.ssh/id_ecdsa" && keyPath != "/root/.ssh/id_rsa" {
+		fmt.Printf("Set ssh_key = %q on the app (or pass --ssh-key) to use this key.\n", keyPath)
+	}
 
 	return nil
 }

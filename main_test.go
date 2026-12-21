@@ -69,7 +69,7 @@ func TestCmdAddWithEnvFileAndSSR(t *testing.T) {
 }
 
 func TestCommandRequiresRoot(t *testing.T) {
-	for _, command := range []string{"install", "update", "add", "list", "deploy", "restart", "logs", "remove", "env", "password", "serve"} {
+	for _, command := range []string{"install", "update", "add", "list", "deploy", "restart", "logs", "remove", "env", "password", "ssh-key", "serve"} {
 		if !commandRequiresRoot(command) {
 			t.Fatalf("%s should require root", command)
 		}

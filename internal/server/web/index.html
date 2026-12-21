@@ -452,6 +452,11 @@ function openAppForm(app = null) {
         <input name="webhook_secret" value="${esc(app?.webhook_secret || '')}" placeholder="optional GitHub webhook secret">
         ${webhookHint}
       </div>
+      <div class="field">
+        <label>SSH key path</label>
+        <input name="ssh_key" value="${esc(app?.ssh_key || '')}" placeholder="optional: /root/.ssh/id_ed25519">
+        <div class="hint">Private key used by git for SSH repositories. Leave empty to use root's default key.</div>
+      </div>
       <div id="form-error" class="error"></div>
     </form>`;
   const footer = `<button data-close>Cancel</button><button class="primary" id="save-app">${editing ? 'Save' : 'Add app'}</button>`;
@@ -481,7 +486,8 @@ function openAppForm(app = null) {
       ssr_port: Number(formData.get('ssr_port') || 0),
       services: formData.getAll('services'),
       env: envToObject(formData.get('env') || ''),
-      webhook_secret: formData.get('webhook_secret') || ''
+      webhook_secret: formData.get('webhook_secret') || '',
+      ssh_key: formData.get('ssh_key') || ''
     };
     const button = $('#save-app', modal);
     button.disabled = true;

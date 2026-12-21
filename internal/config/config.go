@@ -75,6 +75,7 @@ type App struct {
 	Services      []string          `toml:"services"`
 	Env           map[string]string `toml:"env"`
 	WebhookSecret string            `toml:"webhook_secret"`
+	SSHKey        string            `toml:"ssh_key"`
 }
 
 func Default() *Config {
