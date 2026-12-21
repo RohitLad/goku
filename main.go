@@ -9,7 +9,9 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"runtime/debug"
 	"sort"
@@ -37,6 +39,10 @@ func main() {
 	if len(args) == 0 {
 		usage()
 		os.Exit(2)
+	}
+	if err := elevateIfNeeded(configPath, args); err != nil {
+		fmt.Fprintln(os.Stderr, "goku:", err)
+		os.Exit(1)
 	}
 
 	var err error
@@ -83,6 +89,42 @@ func main() {
 		fmt.Fprintln(os.Stderr, "goku:", err)
 		os.Exit(1)
 	}
+}
+
+func commandRequiresRoot(command string) bool {
+	switch command {
+	case "install", "update", "add", "list", "deploy", "restart", "logs", "remove", "env", "password", "serve":
+		return true
+	default:
+		return false
+	}
+}
+
+func elevateIfNeeded(configPath string, args []string) error {
+	if runtime.GOOS != "linux" || os.Geteuid() == 0 || len(args) == 0 {
+		return nil
+	}
+	if !commandRequiresRoot(args[0]) {
+		return nil
+	}
+	sudo, err := exec.LookPath("sudo")
+	if err != nil {
+		return nil
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	elevated := append([]string{"-c", configPath}, args...)
+	execArgs := append([]string{"sudo", "--", exe}, elevated...)
+	if err := syscall.Exec(sudo, execArgs, os.Environ()); err != nil {
+		return fmt.Errorf("elevating with sudo: %w", err)
+	}
+
+	return nil
 }
 
 func ensureSystemPath() {

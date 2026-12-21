@@ -57,6 +57,8 @@ Nothing else needs to be installed on the VPS manually.
 
 The web UI listens on `127.0.0.1:9090` by default. Set `domain` in `goku.toml` to expose it via Caddy (e.g. `admin.example.com`), then run `goku install` (or restart the `goku` service) to update Caddy.
 
+On Linux, CLI commands that manage the server (`install`, `update`, `add`, `list`, `deploy`, `restart`, `logs`, `remove`, `env`, `password`, `serve`) automatically re-run themselves through `sudo` when invoked as a non-root user, so you do not need to prefix every command with `sudo` (you may still be prompted for your sudo password). Internal entrypoints `goku run` and `goku schedule` never elevate.
+
 To update an existing install, run `sudo goku update` (defaults to `main`) or `sudo goku update <tag>`. It downloads the source on the server, rebuilds the binary, replaces `/usr/local/bin/goku`, and runs the idempotent `goku install` to sync systemd units and restart Goku. Re-running `install.sh` still works for a fresh install.
 
 For private repositories, add an SSH deploy key to the server's root account (Goku clones and builds as root) and make sure GitHub is in root's `known_hosts`, or use an HTTPS URL with a token.

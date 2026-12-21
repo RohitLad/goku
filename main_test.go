@@ -68,6 +68,19 @@ func TestCmdAddWithEnvFileAndSSR(t *testing.T) {
 	}
 }
 
+func TestCommandRequiresRoot(t *testing.T) {
+	for _, command := range []string{"install", "update", "add", "list", "deploy", "restart", "logs", "remove", "env", "password", "serve"} {
+		if !commandRequiresRoot(command) {
+			t.Fatalf("%s should require root", command)
+		}
+	}
+	for _, command := range []string{"run", "schedule", "version", "help", "bogus"} {
+		if commandRequiresRoot(command) {
+			t.Fatalf("%s should not require root", command)
+		}
+	}
+}
+
 func TestCmdEnvImportSetShow(t *testing.T) {
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "goku.toml")
