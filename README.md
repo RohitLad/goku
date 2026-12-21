@@ -58,6 +58,20 @@ The web UI listens on `127.0.0.1:9090` by default. Set `domain` in `goku.toml` t
 
 For private repositories, add an SSH deploy key to the server's root account (Goku clones and builds as root) and make sure GitHub is in root's `known_hosts`, or use an HTTPS URL with a token.
 
+## Security and existing servers
+
+`goku install` is safe to re-run and does not reset an existing server:
+
+- packages, Go, Node, bun, and the app user are only installed/created when missing
+- an existing `goku.toml` is never overwritten (the admin password is only generated on first install)
+- the Caddy import line is only appended once; existing Caddy sites are untouched
+- firewall changes are additive: if UFW or firewalld is already active, Goku only ensures ports 80/443 are allowed; if no local firewall is active, it installs UFW, allows the detected SSH port(s) plus 80/443, and enables it
+- set `manage_firewall = false` in `goku.toml` to leave firewall management to the provider
+
+Goku deliberately does **not** create SSH users, edit `sshd_config`, or disable root/password login — those can lock you out and are likely already handled by your VPS provider or existing setup.
+
+App processes run as `app_user` (default `www-data`) with their own release, storage, SQLite database, port, environment file, and systemd instances. The `goku` service itself runs as root because it manages systemd, Caddy, and `/srv/goku`; its API binds to `127.0.0.1` by default and requires the admin password when exposed through Caddy.
+
 ## Adding apps
 
 Use the web UI at `http://your-server:9090` (or via SSH tunnel `ssh -L 9090:127.0.0.1:9090 root@your-server`) and click **Add app**, or use the CLI:
@@ -126,6 +140,7 @@ admin_password = "..."             # 0600 file; empty disables login
 app_user = "www-data"
 go_version = "1.27.4"              # used by goku install if Go is missing
 node_major = "24"                  # used by goku install if Node is missing
+manage_firewall = true             # false leaves firewall setup to the provider
 
 [apps.my-app]
 repo = "git@github.com:you/my-app.git"

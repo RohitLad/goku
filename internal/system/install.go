@@ -1,6 +1,7 @@
 package system
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -65,6 +67,7 @@ func Install(ctx context.Context, cfg *config.Config, configPath string, log fun
 	if err := WriteAdminCaddy(cfg, log); err != nil {
 		return err
 	}
+	ensureFirewall(ctx, cfg, log)
 	runIgnored(ctx, log, "systemctl", "daemon-reload")
 	runIgnored(ctx, log, "systemctl", "enable", "--now", "cron")
 	runIgnored(ctx, log, "systemctl", "enable", "--now", "caddy")
@@ -429,4 +432,88 @@ func runIgnored(ctx context.Context, log func(string), name string, args ...stri
 func symlinkForce(target, link string) error {
 	_ = os.Remove(link)
 	return os.Symlink(target, link)
+}
+
+func ensureFirewall(ctx context.Context, cfg *config.Config, log func(string)) {
+	if !cfg.FirewallEnabled() {
+		log("Skipping firewall setup (manage_firewall = false)")
+		return
+	}
+	if out, err := exec.CommandContext(ctx, "ufw", "status").CombinedOutput(); err == nil && strings.Contains(string(out), "Status: active") {
+		log("UFW is active; ensuring HTTP and HTTPS are allowed")
+		for _, args := range [][]string{{"allow", "80/tcp"}, {"allow", "443/tcp"}} {
+			runIgnored(ctx, log, "ufw", args...)
+		}
+		return
+	}
+	if out, err := exec.CommandContext(ctx, "firewall-cmd", "--state").CombinedOutput(); err == nil && strings.Contains(string(out), "running") {
+		log("firewalld is active; ensuring HTTP and HTTPS are allowed")
+		runIgnored(ctx, log, "firewall-cmd", "--permanent", "--add-service=http")
+		runIgnored(ctx, log, "firewall-cmd", "--permanent", "--add-service=https")
+		runIgnored(ctx, log, "firewall-cmd", "--reload")
+		return
+	}
+	if _, err := exec.LookPath("ufw"); err != nil {
+		if _, err := exec.LookPath("apt-get"); err != nil {
+			log("Warning: no ufw/firewalld found and apt-get is unavailable; configure a firewall manually")
+			return
+		}
+		log("Installing ufw")
+		if err := runCmd(ctx, log, "", "apt-get", "install", "-y", "ufw"); err != nil {
+			runIgnored(ctx, log, "apt-get", "update")
+			if err := runCmd(ctx, log, "", "apt-get", "install", "-y", "ufw"); err != nil {
+				log("Warning: could not install ufw: " + err.Error())
+				return
+			}
+		}
+	}
+	log("Configuring UFW (SSH, HTTP, HTTPS)")
+	runIgnored(ctx, log, "ufw", "default", "deny", "incoming")
+	runIgnored(ctx, log, "ufw", "default", "allow", "outgoing")
+	seen := map[int]bool{}
+	for _, port := range sshPorts() {
+		if seen[port] {
+			continue
+		}
+		seen[port] = true
+		runIgnored(ctx, log, "ufw", "allow", fmt.Sprintf("%d/tcp", port))
+	}
+	for _, port := range []int{80, 443} {
+		if seen[port] {
+			continue
+		}
+		runIgnored(ctx, log, "ufw", "allow", fmt.Sprintf("%d/tcp", port))
+	}
+	runIgnored(ctx, log, "ufw", "--force", "enable")
+}
+
+func sshPorts() []int {
+	ports := []int{22}
+	seen := map[int]bool{22: true}
+	files := []string{"/etc/ssh/sshd_config"}
+	if matches, err := filepath.Glob("/etc/ssh/sshd_config.d/*.conf"); err == nil {
+		files = append(files, matches...)
+	}
+	for _, path := range files {
+		f, err := os.Open(path)
+		if err != nil {
+			continue
+		}
+		scanner := bufio.NewScanner(f)
+		for scanner.Scan() {
+			fields := strings.Fields(scanner.Text())
+			if len(fields) < 2 || strings.ToLower(fields[0]) != "port" {
+				continue
+			}
+			port, err := strconv.Atoi(fields[1])
+			if err != nil || port < 1 || port > 65535 || seen[port] {
+				continue
+			}
+			seen[port] = true
+			ports = append(ports, port)
+		}
+		f.Close()
+	}
+
+	return ports
 }

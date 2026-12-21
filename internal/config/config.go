@@ -43,14 +43,20 @@ var AllServices = []string{ServiceWeb, ServiceQueue, ServiceScheduler}
 
 // Config is the single file that configures Goku and every app it manages.
 type Config struct {
-	Root          string          `toml:"root"`
-	Listen        string          `toml:"listen"`
-	Domain        string          `toml:"domain"`
-	AdminPassword string          `toml:"admin_password"`
-	AppUser       string          `toml:"app_user"`
-	GoVersion     string          `toml:"go_version"`
-	NodeMajor     string          `toml:"node_major"`
-	Apps          map[string]*App `toml:"apps"`
+	Root           string          `toml:"root"`
+	Listen         string          `toml:"listen"`
+	Domain         string          `toml:"domain"`
+	AdminPassword  string          `toml:"admin_password"`
+	AppUser        string          `toml:"app_user"`
+	GoVersion      string          `toml:"go_version"`
+	NodeMajor      string          `toml:"node_major"`
+	ManageFirewall *bool           `toml:"manage_firewall"`
+	Apps           map[string]*App `toml:"apps"`
+}
+
+// FirewallEnabled reports whether goku install should configure the OS firewall.
+func (c *Config) FirewallEnabled() bool {
+	return c.ManageFirewall == nil || *c.ManageFirewall
 }
 
 // App describes one repository managed by Goku.
