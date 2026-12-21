@@ -335,7 +335,6 @@ Wants=network-online.target
 User=%s
 Group=%s
 Environment=GOKU_ROOT=%s
-Environment=GOKU_CONFIG=%s
 ExecStart=%s run %%i
 Restart=always
 RestartSec=2
@@ -343,7 +342,7 @@ TimeoutStopSec=30
 
 [Install]
 WantedBy=multi-user.target
-`, cfg.AppUser, cfg.AppUser, cfg.Root, configPath, binPath)
+`, cfg.AppUser, cfg.AppUser, cfg.Root, binPath)
 	for path, body := range map[string]string{
 		"/etc/systemd/system/goku.service":      gokuUnit,
 		"/etc/systemd/system/goku-app@.service": appUnit,

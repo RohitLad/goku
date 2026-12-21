@@ -517,6 +517,7 @@ func defaultEnvValues(app *App, appKey string) map[string]string {
 		env["INERTIA_SSR"] = "true"
 		if app.SSRPort > 0 {
 			env["INERTIA_SSR_URL"] = "http://127.0.0.1:" + strconv.Itoa(app.SSRPort)
+			env["GOKU_SSR_PORT"] = strconv.Itoa(app.SSRPort)
 		}
 	}
 	if appKey != "" {
@@ -554,6 +555,7 @@ func (a *App) EffectiveEnv() map[string]string {
 		env["INERTIA_SSR"] = "true"
 		if a.SSRPort > 0 {
 			env["INERTIA_SSR_URL"] = "http://127.0.0.1:" + strconv.Itoa(a.SSRPort)
+			env["GOKU_SSR_PORT"] = strconv.Itoa(a.SSRPort)
 		}
 	}
 

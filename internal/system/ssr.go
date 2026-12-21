@@ -2,10 +2,12 @@ package system
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 
 	"github.com/RohitLad/goku/internal/config"
@@ -53,20 +55,9 @@ if (port > 0) {
 `
 
 func runSSRInstance(root, appName, dir string) error {
-	configPath := os.Getenv("GOKU_CONFIG")
-	if configPath == "" {
-		configPath = filepath.Join(root, "goku.toml")
-	}
-	cfg, err := config.Load(configPath)
+	port, err := ssrPortForApp(root, appName)
 	if err != nil {
-		return fmt.Errorf("loading config for ssr: %w", err)
-	}
-	app, ok := cfg.Apps[appName]
-	if !ok {
-		return fmt.Errorf("app %s not found in config", appName)
-	}
-	if app.SSRPort <= 0 {
-		return fmt.Errorf("app %s has no ssr_port configured", appName)
+		return err
 	}
 	entry := filepath.Join(dir, "bootstrap", "ssr", "app.js")
 	if _, err := os.Stat(entry); err != nil {
@@ -81,12 +72,37 @@ func runSSRInstance(root, appName, dir string) error {
 		return err
 	}
 	env := append(os.Environ(),
-		"GOKU_SSR_PORT="+strconv.Itoa(app.SSRPort),
+		"GOKU_SSR_PORT="+strconv.Itoa(port),
 		"NODE_ENV=production",
 	)
 	args := []string{node, "--require", shimPath, "bootstrap/ssr/app.js"}
 
 	return syscall.Exec(node, args, env)
+}
+
+func ssrPortForApp(root, appName string) (int, error) {
+	envPath := filepath.Join(root, "shared", appName, ".env")
+	values, err := config.ParseEnvFile(envPath)
+	if err != nil {
+		return 0, fmt.Errorf("reading %s for ssr port: %w", envPath, err)
+	}
+	if raw := strings.TrimSpace(values["GOKU_SSR_PORT"]); raw != "" {
+		port, err := strconv.Atoi(raw)
+		if err != nil || port <= 0 {
+			return 0, fmt.Errorf("invalid GOKU_SSR_PORT %q in %s", raw, envPath)
+		}
+		return port, nil
+	}
+	if raw := strings.TrimSpace(values["INERTIA_SSR_URL"]); raw != "" {
+		parsed, err := url.Parse(raw)
+		if err == nil {
+			if port, convErr := strconv.Atoi(parsed.Port()); convErr == nil && port > 0 {
+				return port, nil
+			}
+		}
+	}
+
+	return 0, fmt.Errorf("app %s has no SSR port in %s", appName, envPath)
 }
 
 func writeSSRShim(path string) error {

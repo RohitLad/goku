@@ -74,6 +74,38 @@ server.listen({ port: 13714, host: '0.0.0.0' }, () => {
 	}
 }
 
+func TestSSRPortForAppReadsAppEnvFile(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "shared", "demo")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, ".env")
+	if err := os.WriteFile(path, []byte("GOKU_SSR_PORT=13714\nINERTIA_SSR_URL=http://127.0.0.1:13714\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	port, err := ssrPortForApp(root, "demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if port != 13714 {
+		t.Fatalf("port = %d", port)
+	}
+	if err := os.WriteFile(path, []byte("INERTIA_SSR_URL=http://127.0.0.1:13715\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	port, err = ssrPortForApp(root, "demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if port != 13715 {
+		t.Fatalf("fallback port = %d", port)
+	}
+	if _, err := ssrPortForApp(root, "missing"); err == nil {
+		t.Fatal("expected missing env error")
+	}
+}
+
 func freeTCPPort(t *testing.T) int {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

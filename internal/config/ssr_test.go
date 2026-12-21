@@ -39,6 +39,9 @@ func TestSSRServiceAssignsPortsAndForcesEnv(t *testing.T) {
 	if env["INERTIA_SSR_URL"] != wantURL {
 		t.Fatalf("INERTIA_SSR_URL = %q, want %q", env["INERTIA_SSR_URL"], wantURL)
 	}
+	if env["GOKU_SSR_PORT"] != "13714" {
+		t.Fatalf("GOKU_SSR_PORT = %q", env["GOKU_SSR_PORT"])
+	}
 
 	second := &config.App{
 		Name:     "second",
