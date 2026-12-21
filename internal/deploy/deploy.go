@@ -71,8 +71,9 @@ func (d *Deployer) Deploy(ctx context.Context, name string) (release string, err
 	}
 	now := time.Now().UTC()
 	version := now.Format("20060102-150405") + fmt.Sprintf("-%03d", now.Nanosecond()/1e6) + "-" + commit
-	release = filepath.Join(d.Cfg.ReleasesDir(name), version)
-	if err := os.MkdirAll(release, 0o755); err != nil {
+	releaseDir := filepath.Join(d.Cfg.ReleasesDir(name), version)
+	release = releaseDir
+	if err := os.MkdirAll(releaseDir, 0o755); err != nil {
 		return "", err
 	}
 	activated := false
@@ -80,10 +81,10 @@ func (d *Deployer) Deploy(ctx context.Context, name string) (release string, err
 		if activated {
 			return
 		}
-		if link, linkErr := os.Readlink(d.Cfg.CurrentLink(name)); linkErr == nil && filepath.Clean(link) == filepath.Clean(release) {
+		if link, linkErr := os.Readlink(d.Cfg.CurrentLink(name)); linkErr == nil && filepath.Clean(link) == filepath.Clean(releaseDir) {
 			return
 		}
-		_ = os.RemoveAll(release)
+		_ = os.RemoveAll(releaseDir)
 	}()
 
 	if err := d.buildFrontend(ctx, app); err != nil {
@@ -216,12 +217,16 @@ type packageManager struct {
 }
 
 func detectPackageManager(repoDir string) (packageManager, error) {
+	return detectPackageManagerWith(repoDir, exec.LookPath)
+}
+
+func detectPackageManagerWith(repoDir string, lookPath func(string) (string, error)) (packageManager, error) {
 	exists := func(name string) bool {
 		_, err := os.Stat(filepath.Join(repoDir, name))
 		return err == nil
 	}
 	require := func(binary string) error {
-		if _, err := exec.LookPath(binary); err != nil {
+		if _, err := lookPath(binary); err != nil {
 			return fmt.Errorf("%s is required to build this app; run 'goku install'", binary)
 		}
 		return nil
@@ -233,7 +238,7 @@ func detectPackageManager(repoDir string) (packageManager, error) {
 		}
 		return packageManager{name: "bun", binary: "bun", install: []string{"install", "--frozen-lockfile"}, build: []string{"run", "build"}}, nil
 	case exists("pnpm-lock.yaml"):
-		if _, err := exec.LookPath("pnpm"); err == nil {
+		if _, err := lookPath("pnpm"); err == nil {
 			return packageManager{name: "pnpm", binary: "pnpm", install: []string{"install", "--frozen-lockfile"}, build: []string{"run", "build"}}, nil
 		}
 		if err := require("corepack"); err != nil {

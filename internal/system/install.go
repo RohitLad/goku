@@ -434,66 +434,93 @@ func symlinkForce(target, link string) error {
 	return os.Symlink(target, link)
 }
 
+type firewallRunner interface {
+	lookPath(name string) (string, error)
+	combinedOutput(ctx context.Context, name string, args ...string) ([]byte, error)
+	run(ctx context.Context, log func(string), name string, args ...string) error
+}
+
+type execFirewallRunner struct{}
+
+func (execFirewallRunner) lookPath(name string) (string, error) { return exec.LookPath(name) }
+
+func (execFirewallRunner) combinedOutput(ctx context.Context, name string, args ...string) ([]byte, error) {
+	return exec.CommandContext(ctx, name, args...).CombinedOutput()
+}
+
+func (execFirewallRunner) run(ctx context.Context, log func(string), name string, args ...string) error {
+	return runCmd(ctx, log, "", name, args...)
+}
+
 func ensureFirewall(ctx context.Context, cfg *config.Config, log func(string)) {
+	configureFirewall(ctx, cfg, log, execFirewallRunner{})
+}
+
+func configureFirewall(ctx context.Context, cfg *config.Config, log func(string), r firewallRunner) {
 	if !cfg.FirewallEnabled() {
 		log("Skipping firewall setup (manage_firewall = false)")
 		return
 	}
-	if out, err := exec.CommandContext(ctx, "ufw", "status").CombinedOutput(); err == nil && strings.Contains(string(out), "Status: active") {
+	if out, err := r.combinedOutput(ctx, "ufw", "status"); err == nil && strings.Contains(string(out), "Status: active") {
 		log("UFW is active; ensuring HTTP and HTTPS are allowed")
 		for _, args := range [][]string{{"allow", "80/tcp"}, {"allow", "443/tcp"}} {
-			runIgnored(ctx, log, "ufw", args...)
+			_ = r.run(ctx, log, "ufw", args...)
 		}
 		return
 	}
-	if out, err := exec.CommandContext(ctx, "firewall-cmd", "--state").CombinedOutput(); err == nil && strings.Contains(string(out), "running") {
+	if out, err := r.combinedOutput(ctx, "firewall-cmd", "--state"); err == nil && strings.Contains(string(out), "running") {
 		log("firewalld is active; ensuring HTTP and HTTPS are allowed")
-		runIgnored(ctx, log, "firewall-cmd", "--permanent", "--add-service=http")
-		runIgnored(ctx, log, "firewall-cmd", "--permanent", "--add-service=https")
-		runIgnored(ctx, log, "firewall-cmd", "--reload")
+		_ = r.run(ctx, log, "firewall-cmd", "--permanent", "--add-service=http")
+		_ = r.run(ctx, log, "firewall-cmd", "--permanent", "--add-service=https")
+		_ = r.run(ctx, log, "firewall-cmd", "--reload")
 		return
 	}
-	if _, err := exec.LookPath("ufw"); err != nil {
-		if _, err := exec.LookPath("apt-get"); err != nil {
+	if _, err := r.lookPath("ufw"); err != nil {
+		if _, err := r.lookPath("apt-get"); err != nil {
 			log("Warning: no ufw/firewalld found and apt-get is unavailable; configure a firewall manually")
 			return
 		}
 		log("Installing ufw")
-		if err := runCmd(ctx, log, "", "apt-get", "install", "-y", "ufw"); err != nil {
-			runIgnored(ctx, log, "apt-get", "update")
-			if err := runCmd(ctx, log, "", "apt-get", "install", "-y", "ufw"); err != nil {
+		if err := r.run(ctx, log, "apt-get", "install", "-y", "ufw"); err != nil {
+			_ = r.run(ctx, log, "apt-get", "update")
+			if err := r.run(ctx, log, "apt-get", "install", "-y", "ufw"); err != nil {
 				log("Warning: could not install ufw: " + err.Error())
 				return
 			}
 		}
 	}
 	log("Configuring UFW (SSH, HTTP, HTTPS)")
-	runIgnored(ctx, log, "ufw", "default", "deny", "incoming")
-	runIgnored(ctx, log, "ufw", "default", "allow", "outgoing")
+	_ = r.run(ctx, log, "ufw", "default", "deny", "incoming")
+	_ = r.run(ctx, log, "ufw", "default", "allow", "outgoing")
 	seen := map[int]bool{}
 	for _, port := range sshPorts() {
 		if seen[port] {
 			continue
 		}
 		seen[port] = true
-		runIgnored(ctx, log, "ufw", "allow", fmt.Sprintf("%d/tcp", port))
+		_ = r.run(ctx, log, "ufw", "allow", fmt.Sprintf("%d/tcp", port))
 	}
 	for _, port := range []int{80, 443} {
 		if seen[port] {
 			continue
 		}
-		runIgnored(ctx, log, "ufw", "allow", fmt.Sprintf("%d/tcp", port))
+		_ = r.run(ctx, log, "ufw", "allow", fmt.Sprintf("%d/tcp", port))
 	}
-	runIgnored(ctx, log, "ufw", "--force", "enable")
+	_ = r.run(ctx, log, "ufw", "--force", "enable")
 }
 
 func sshPorts() []int {
-	ports := []int{22}
-	seen := map[int]bool{22: true}
 	files := []string{"/etc/ssh/sshd_config"}
 	if matches, err := filepath.Glob("/etc/ssh/sshd_config.d/*.conf"); err == nil {
 		files = append(files, matches...)
 	}
+
+	return sshPortsFrom(files)
+}
+
+func sshPortsFrom(files []string) []int {
+	ports := []int{22}
+	seen := map[int]bool{22: true}
 	for _, path := range files {
 		f, err := os.Open(path)
 		if err != nil {
