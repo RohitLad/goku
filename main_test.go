@@ -1,8 +1,11 @@
 package main
 
 import (
+	"errors"
 	"os"
+	"os/user"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/RohitLad/goku/internal/config"
@@ -69,15 +72,63 @@ func TestCmdAddWithEnvFileAndSSR(t *testing.T) {
 }
 
 func TestCommandRequiresRoot(t *testing.T) {
-	for _, command := range []string{"install", "update", "add", "list", "deploy", "restart", "logs", "remove", "env", "password", "ssh-key", "serve"} {
+	for _, command := range []string{"install", "update", "add", "list", "deploy", "restart", "logs", "remove", "env", "exec", "password", "ssh-key", "serve", "my-app"} {
 		if !commandRequiresRoot(command) {
 			t.Fatalf("%s should require root", command)
 		}
 	}
-	for _, command := range []string{"run", "schedule", "version", "help", "bogus"} {
+	for _, command := range []string{"run", "schedule", "version", "help", "-h", "--help"} {
 		if commandRequiresRoot(command) {
 			t.Fatalf("%s should not require root", command)
 		}
+	}
+}
+
+func TestRunAppCommandRunsBinaryInCurrentRelease(t *testing.T) {
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "goku.toml")
+	cfg := config.Default()
+	cfg.Root = dir
+	if current, err := user.Current(); err == nil && current.Username != "" {
+		cfg.AppUser = current.Username
+	}
+	if err := cfg.Add(configPath, &config.App{
+		Name:     "demo",
+		Repo:     "r",
+		Domain:   "demo.example.com",
+		Services: []string{"queue"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	release := filepath.Join(cfg.ReleasesDir("demo"), "v1")
+	if err := os.MkdirAll(release, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\nprintf '%s' \"$*\" > command.out\n"
+	if err := os.WriteFile(filepath.Join(release, "app"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "current"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(release, cfg.CurrentLink("demo")); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdExec(configPath, []string{"demo", "--", "app:create-admin-user", "you@example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(release, "command.out"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(data)) != "app:create-admin-user you@example.com" {
+		t.Fatalf("command output = %q", data)
+	}
+	if err := runAppCommand(configPath, "missing", []string{"x"}); !errors.Is(err, errAppNotFound) {
+		t.Fatalf("missing app error = %v", err)
+	}
+	if err := cmdExec(configPath, []string{"demo"}); err == nil {
+		t.Fatal("expected usage error")
 	}
 }
 

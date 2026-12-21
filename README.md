@@ -114,6 +114,28 @@ For `ssr`, Goku runs `node bootstrap/ssr/app.js` in `current/<app>` as `app_user
 
 Builds are serialized so two deploys do not compete for RAM on a small VPS. The old release keeps serving until the new one builds and migrates successfully.
 
+## Running app commands
+
+Run any command from your app binary as `app_user` in the current release (with `shared/<app>/.env` and `storage/` linked).
+
+Short form:
+
+```shell
+goku my-app some:command --option=value
+goku my-app migrate --force
+goku my-app command arg1 arg2
+```
+
+Explicit form (useful when the app name matches a Goku command such as `list` or `logs`, or in scripts):
+
+```shell
+goku exec my-app -- some:command --option=value
+goku exec my-app -- migrate --force
+goku exec list -- queue:work --once
+```
+
+Arguments after the app name (or after `--`) are passed directly to `./app`. Stdin is not forwarded, so interactive prompts won't work; pass flags and arguments instead.
+
 ## Other commands
 
 ```shell
@@ -123,6 +145,8 @@ goku logs <app> [web|queue|scheduler|ssr] [lines]
 goku env import <app> <file|->
 goku env set <app> KEY=VALUE...
 goku env show <app>
+goku <app> <command> [args...] # run a console command as app_user
+goku exec <app> -- <command...>
 goku remove <app>              # keeps shared/<app>/storage and SQLite data
 goku password [new-password]
 goku ssh-key [path]            # show or generate the root SSH deploy key

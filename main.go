@@ -65,6 +65,8 @@ func main() {
 		err = cmdRemove(configPath, args[1:])
 	case "env":
 		err = cmdEnv(configPath, args[1:])
+	case "exec":
+		err = cmdExec(configPath, args[1:])
 	case "schedule":
 		err = cmdSchedule(configPath)
 	case "run":
@@ -84,8 +86,12 @@ func main() {
 	case "help", "-h", "--help":
 		usage()
 	default:
-		usage()
-		os.Exit(2)
+		appErr := runAppCommand(configPath, args[0], args[1:])
+		if errors.Is(appErr, errAppNotFound) {
+			usage()
+			os.Exit(2)
+		}
+		err = appErr
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "goku:", err)
@@ -95,10 +101,10 @@ func main() {
 
 func commandRequiresRoot(command string) bool {
 	switch command {
-	case "install", "update", "add", "list", "deploy", "restart", "logs", "remove", "env", "password", "ssh-key", "serve":
-		return true
-	default:
+	case "run", "schedule", "version", "help", "-h", "--help":
 		return false
+	default:
+		return true
 	}
 }
 
@@ -164,6 +170,8 @@ Usage:
   goku env import <app> <file|->        merge KEY=VALUE pairs from a .env file
   goku env set <app> KEY=VALUE...       set environment values for an app
   goku env show <app>                   print an app's environment values
+  goku <app> <command> [args...]        run an app console command as app_user
+  goku exec <app> -- <command...>       explicit form of the above
   goku remove <name>                    remove an app (shared storage is kept)
   goku password [new-password]          set or generate the admin password
   goku ssh-key [path]                   show or generate an SSH deploy key for private repos
@@ -371,6 +379,50 @@ func loadEnvInputs(paths []string) (map[string]string, error) {
 	}
 
 	return out, nil
+}
+
+var errAppNotFound = errors.New("app not found")
+
+func cmdExec(configPath string, args []string) error {
+	if len(args) < 2 {
+		return errors.New("usage: goku exec <app> -- <command> [args...]")
+	}
+	name := args[0]
+	commandArgs := args[1:]
+	if len(commandArgs) > 0 && commandArgs[0] == "--" {
+		commandArgs = commandArgs[1:]
+	}
+
+	return runAppCommand(configPath, name, commandArgs)
+}
+
+func runAppCommand(configPath, name string, commandArgs []string) error {
+	cfg, err := loadConfig(configPath)
+	if err != nil {
+		return err
+	}
+	if _, ok := cfg.Apps[name]; !ok {
+		return fmt.Errorf("%w: %s", errAppNotFound, name)
+	}
+	if len(commandArgs) == 0 {
+		return fmt.Errorf("usage: goku %s <command> [args...]", name)
+	}
+	release, err := system.CurrentRelease(cfg, name)
+	if err != nil {
+		return fmt.Errorf("app %s has no current release: %w", name, err)
+	}
+	exe := filepath.Join(release, "app")
+	if _, err := os.Stat(exe); err != nil {
+		return fmt.Errorf("app binary missing in current release: %w", err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	printLine := func(line string) { fmt.Println(line) }
+	if err := system.RunAsApp(ctx, cfg, release, printLine, exe, commandArgs...); err != nil {
+		return fmt.Errorf("%s %s: %w", name, strings.Join(commandArgs, " "), err)
+	}
+
+	return nil
 }
 
 func cmdEnv(configPath string, args []string) error {
