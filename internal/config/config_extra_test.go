@@ -30,6 +30,43 @@ func TestLoadOrCreatePreservesExistingConfig(t *testing.T) {
 	}
 }
 
+func TestCreateUsesProvidedDomainAndPassword(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "goku.toml")
+	cfg, err := config.Create(path, "https://Admin.Example.com/", "my-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Domain != "admin.example.com" || cfg.AdminPassword != "my-secret" {
+		t.Fatalf("created = domain %q, password %q", cfg.Domain, cfg.AdminPassword)
+	}
+	loaded, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Domain != "admin.example.com" || loaded.AdminPassword != "my-secret" {
+		t.Fatalf("loaded = domain %q, password %q", loaded.Domain, loaded.AdminPassword)
+	}
+}
+
+func TestCreateDefaultsBlankValues(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "goku.toml")
+	cfg, err := config.Create(path, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Domain != "" {
+		t.Fatalf("domain = %q, want empty", cfg.Domain)
+	}
+	if len(cfg.AdminPassword) < 16 {
+		t.Fatalf("generated password too short: %q", cfg.AdminPassword)
+	}
+	if _, err := config.Create(filepath.Join(dir, "bad.toml"), "bad domain", ""); err == nil {
+		t.Fatal("expected invalid domain error")
+	}
+}
+
 func TestFirewallConfigDefaultsAndOverride(t *testing.T) {
 	cfg := config.Default()
 	if !cfg.FirewallEnabled() {

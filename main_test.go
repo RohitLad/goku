@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"errors"
 	"os"
 	"os/exec"
@@ -10,6 +12,80 @@ import (
 
 	"github.com/RohitLad/goku/internal/config"
 )
+
+func TestPromptAdminUI(t *testing.T) {
+	var out bytes.Buffer
+	domain, password := promptAdminUI(bufio.NewReader(strings.NewReader("admin.example.com\nmy-secret\n")), &out, readVisibleLine)
+	if domain != "admin.example.com" || password != "my-secret" {
+		t.Fatalf("prompt = %q / %q", domain, password)
+	}
+	if !strings.Contains(out.String(), "Admin UI domain") || !strings.Contains(out.String(), "Admin password") {
+		t.Fatalf("prompt output = %q", out.String())
+	}
+	domain, password = promptAdminUI(bufio.NewReader(strings.NewReader("\n\n")), &out, readVisibleLine)
+	if domain != "" || password != "" {
+		t.Fatalf("blank prompt = %q / %q", domain, password)
+	}
+	domain, password = promptAdminUI(bufio.NewReader(strings.NewReader("")), &out, readVisibleLine)
+	if domain != "" || password != "" {
+		t.Fatalf("empty prompt = %q / %q", domain, password)
+	}
+}
+
+func TestCmdDomainShowSetClear(t *testing.T) {
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "goku.toml")
+	cfg, err := config.Create(configPath, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Domain != "" || cfg.AdminPassword == "" {
+		t.Fatalf("created config = domain %q, password %q", cfg.Domain, cfg.AdminPassword)
+	}
+	if err := cmdDomain(configPath, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdDomain(configPath, []string{"https://admin.example.com/"}); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := config.Load(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Domain != "admin.example.com" {
+		t.Fatalf("domain = %q", loaded.Domain)
+	}
+	if err := cmdDomain(configPath, []string{"--clear"}); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err = config.Load(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.Domain != "" {
+		t.Fatalf("domain after clear = %q", loaded.Domain)
+	}
+	if err := cmdDomain(configPath, []string{"a.example.com", "b.example.com"}); err == nil {
+		t.Fatal("expected usage error")
+	}
+	if err := cmdDomain(configPath, []string{"--clear", "a.example.com"}); err == nil {
+		t.Fatal("expected usage error")
+	}
+}
+
+func TestCmdDomainRequiresPassword(t *testing.T) {
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "goku.toml")
+	cfg := config.Default()
+	cfg.Root = dir
+	if err := config.Save(configPath, cfg); err != nil {
+		t.Fatal(err)
+	}
+	err := cmdDomain(configPath, []string{"admin.example.com"})
+	if err == nil || !strings.Contains(err.Error(), "admin_password") {
+		t.Fatalf("expected admin_password error, got %v", err)
+	}
+}
 
 func TestLoadEnvInputsMergesFiles(t *testing.T) {
 	dir := t.TempDir()
@@ -72,7 +148,7 @@ func TestCmdAddWithEnvFileAndSSR(t *testing.T) {
 }
 
 func TestCommandRequiresRoot(t *testing.T) {
-	for _, command := range []string{"install", "update", "add", "list", "deploy", "restart", "logs", "remove", "env", "exec", "password", "ssh-key", "serve", "my-app"} {
+	for _, command := range []string{"install", "update", "add", "list", "deploy", "restart", "logs", "remove", "env", "exec", "password", "domain", "ssh-key", "serve", "my-app"} {
 		if !commandRequiresRoot(command) {
 			t.Fatalf("%s should require root", command)
 		}

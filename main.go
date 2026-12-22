@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"flag"
@@ -77,6 +78,8 @@ func main() {
 		}
 	case "password":
 		err = cmdPassword(configPath, args[1:])
+	case "domain":
+		err = cmdDomain(configPath, args[1:])
 	case "ssh-key":
 		err = cmdSSHKey(configPath, args[1:])
 	case "version":
@@ -174,6 +177,7 @@ Usage:
   goku exec <app> -- <command...>       explicit form of the above
   goku remove <name>                    remove an app (shared storage is kept)
   goku password [new-password]          set or generate the admin password
+  goku domain [domain|--clear]          show, set, or clear the admin UI domain
   goku ssh-key                          show or generate Goku's SSH deploy key for private repos
   goku schedule                         run schedule:run for scheduler apps (cron)
   goku version                          print the Goku version
@@ -196,23 +200,91 @@ func logLine(line string) {
 }
 
 func cmdInstall(configPath string) error {
-	cfg, created, err := config.LoadOrCreate(configPath)
-	if err != nil {
+	cfg, err := config.Load(configPath)
+	created := false
+	providedPassword := false
+	if errors.Is(err, os.ErrNotExist) {
+		domain, password := "", ""
+		if tty, ttyErr := os.OpenFile("/dev/tty", os.O_RDWR, 0); ttyErr == nil {
+			defer tty.Close()
+			fmt.Fprintln(tty, "First-time Goku setup (press Enter to accept the default):")
+			domain, password = promptAdminUI(bufio.NewReader(tty), tty, newHiddenReader(tty, tty))
+		} else if isTerminal(os.Stdin) {
+			fmt.Println("First-time Goku setup (press Enter to accept the default):")
+			domain, password = promptAdminUI(bufio.NewReader(os.Stdin), os.Stdout, readVisibleLine)
+		}
+		providedPassword = strings.TrimSpace(password) != ""
+		cfg, err = config.Create(configPath, domain, password)
+		if err != nil {
+			return err
+		}
+		created = true
+	} else if err != nil {
 		return err
 	}
 	if created {
 		fmt.Printf("Created %s\n", configPath)
-		if cfg.AdminPassword != "" {
+		if cfg.AdminPassword != "" && !providedPassword {
 			fmt.Printf("Admin password: %s\n", cfg.AdminPassword)
 		}
 	}
 	if err := system.Install(context.Background(), cfg, configPath, logLine); err != nil {
 		return err
 	}
-	fmt.Printf("Dashboard: http://%s (or https://%s)\n", cfg.Listen, cfg.Domain)
+	if cfg.Domain != "" {
+		fmt.Printf("Dashboard: https://%s (local: http://%s)\n", cfg.Domain, cfg.Listen)
+	} else {
+		fmt.Printf("Dashboard: http://%s (loopback only; use an SSH tunnel)\n", cfg.Listen)
+	}
 	fmt.Printf("Config: %s\n", configPath)
 
 	return nil
+}
+
+func isTerminal(f *os.File) bool {
+	info, err := f.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
+}
+
+// promptAdminUI asks for the first-install admin settings. Blank answers are
+// returned empty so the caller can fall back to loopback-only and a generated
+// password.
+func promptAdminUI(r *bufio.Reader, out io.Writer, readPassword func(*bufio.Reader) string) (domain, password string) {
+	fmt.Fprint(out, "Admin UI domain (optional; leave blank to keep loopback-only): ")
+	domain = strings.TrimSpace(readPromptLine(r))
+	fmt.Fprint(out, "Admin password (leave blank to generate one): ")
+	password = strings.TrimSpace(readPassword(r))
+
+	return domain, password
+}
+
+func readPromptLine(r *bufio.Reader) string {
+	line, err := r.ReadString('\n')
+	if err != nil && line == "" {
+		return ""
+	}
+	return strings.TrimRight(line, "\r\n")
+}
+
+func readVisibleLine(r *bufio.Reader) string {
+	return readPromptLine(r)
+}
+
+func newHiddenReader(tty *os.File, out io.Writer) func(*bufio.Reader) string {
+	return func(r *bufio.Reader) string {
+		cmd := exec.Command("stty", "-echo")
+		cmd.Stdin = tty
+		hidden := cmd.Run() == nil
+		if hidden {
+			defer func() {
+				restore := exec.Command("stty", "echo")
+				restore.Stdin = tty
+				_ = restore.Run()
+				fmt.Fprintln(out)
+			}()
+		}
+		return readPromptLine(r)
+	}
 }
 
 func cmdServe(configPath string) error {
@@ -681,6 +753,65 @@ func cmdPassword(configPath string, args []string) error {
 		return err
 	}
 	fmt.Println(password)
+
+	return nil
+}
+
+func cmdDomain(configPath string, args []string) error {
+	fs := flag.NewFlagSet("domain", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	clear := fs.Bool("clear", false, "remove the admin UI domain")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 1 || (*clear && fs.NArg() > 0) {
+		return errors.New("usage: goku domain [domain|--clear]")
+	}
+	cfg, err := loadConfig(configPath)
+	if err != nil {
+		return err
+	}
+	if !*clear && fs.NArg() == 0 {
+		if cfg.Domain == "" {
+			fmt.Printf("Admin UI domain: none (loopback only at http://%s)\n", cfg.Listen)
+		} else {
+			fmt.Printf("Admin UI domain: %s (https://%s)\n", cfg.Domain, cfg.Domain)
+		}
+		return nil
+	}
+	domain := ""
+	if !*clear && fs.NArg() == 1 {
+		value := strings.TrimSpace(fs.Arg(0))
+		switch value {
+		case "", "none", "off", "-":
+			domain = ""
+		default:
+			domain = config.NormalizeDomain(value)
+		}
+	}
+	if domain != "" && strings.TrimSpace(cfg.AdminPassword) == "" {
+		return errors.New("admin_password is required when domain is set; run 'goku password' first")
+	}
+	cfg.Domain = domain
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	if err := config.Save(configPath, cfg); err != nil {
+		return err
+	}
+	if runtime.GOOS == "linux" && os.Geteuid() == 0 {
+		if err := system.WriteAdminCaddy(cfg, logLine); err != nil {
+			return err
+		}
+		if err := system.ReloadCaddy(context.Background(), logLine); err != nil {
+			return err
+		}
+	}
+	if cfg.Domain == "" {
+		fmt.Printf("Admin UI domain cleared (loopback only at http://%s)\n", cfg.Listen)
+	} else {
+		fmt.Printf("Admin UI domain set to %s (https://%s)\n", cfg.Domain, cfg.Domain)
+	}
 
 	return nil
 }

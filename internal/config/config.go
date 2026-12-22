@@ -109,17 +109,35 @@ func LoadOrCreate(path string) (cfg *Config, created bool, err error) {
 	if !errors.Is(err, os.ErrNotExist) {
 		return nil, false, err
 	}
-	cfg = Default()
-	password, err := RandomToken(16)
+	cfg, err = Create(path, "", "")
 	if err != nil {
-		return nil, false, err
-	}
-	cfg.AdminPassword = password
-	if err := Save(path, cfg); err != nil {
 		return nil, false, err
 	}
 
 	return cfg, true, nil
+}
+
+// Create writes a new default config at path. A blank domain leaves the admin
+// UI loopback-only; a blank password generates a random one.
+func Create(path, domain, password string) (*Config, error) {
+	cfg := Default()
+	cfg.Domain = NormalizeDomain(domain)
+	cfg.AdminPassword = strings.TrimSpace(password)
+	if cfg.AdminPassword == "" {
+		generated, err := RandomToken(16)
+		if err != nil {
+			return nil, err
+		}
+		cfg.AdminPassword = generated
+	}
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	if err := Save(path, cfg); err != nil {
+		return nil, err
+	}
+
+	return cfg, nil
 }
 
 func (c *Config) fillDefaults() {
