@@ -27,6 +27,9 @@ import (
 //go:embed web/index.html
 var indexHTML []byte
 
+//go:embed web/favicon.svg
+var faviconSVG []byte
+
 const (
 	sessionCookie    = "goku_session"
 	sessionTTL       = 7 * 24 * time.Hour
@@ -109,6 +112,7 @@ func New(configPath string) *Server {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", s.handleIndex)
+	mux.HandleFunc("GET /favicon.svg", s.handleFavicon)
 	mux.HandleFunc("POST /api/login", s.handleLogin)
 	mux.HandleFunc("POST /api/logout", s.handleLogout)
 	mux.HandleFunc("GET /api/me", s.handleMe)
@@ -129,6 +133,12 @@ func (s *Server) Handler() http.Handler {
 
 func (s *Server) loadConfig() (*config.Config, error) {
 	return config.Load(s.ConfigPath)
+}
+
+func (s *Server) handleFavicon(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "image/svg+xml")
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	_, _ = w.Write(faviconSVG)
 }
 
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {

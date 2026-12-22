@@ -160,7 +160,7 @@ func TestWebhookVerifiesSignatureAndBranch(t *testing.T) {
 	}
 }
 
-func TestIndexServesUI(t *testing.T) {
+func TestIndexAndFaviconServe(t *testing.T) {
 	ts, _ := newTestServer(t)
 	resp, err := ts.Client().Get(ts.URL + "/")
 	if err != nil {
@@ -176,5 +176,26 @@ func TestIndexServesUI(t *testing.T) {
 	}
 	if !strings.Contains(string(body), "<title>Goku</title>") {
 		t.Fatalf("unexpected index body")
+	}
+	if !strings.Contains(string(body), `href="/favicon.svg"`) {
+		t.Fatalf("index missing favicon link")
+	}
+	favicon, err := ts.Client().Get(ts.URL + "/favicon.svg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer favicon.Body.Close()
+	if favicon.StatusCode != http.StatusOK {
+		t.Fatalf("favicon status = %d", favicon.StatusCode)
+	}
+	if ct := favicon.Header.Get("Content-Type"); ct != "image/svg+xml" {
+		t.Fatalf("favicon content-type = %q", ct)
+	}
+	faviconBody, err := io.ReadAll(favicon.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(faviconBody), "<svg") {
+		t.Fatalf("unexpected favicon body")
 	}
 }
