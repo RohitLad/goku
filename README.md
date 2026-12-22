@@ -238,11 +238,11 @@ In the web UI, **Logs** shows service logs with tabs and a **Clear** button. Cle
 In the app's edit form, set a webhook secret. Add a GitHub webhook to the repository:
 
 - Payload URL: `https://<app-domain>/hooks/github/<app>`
-- Content type: `application/json`
+- Content type: `application/json` (**required**; `application/x-www-form-urlencoded` is not supported)
 - Secret: the same webhook secret
-- Event: push
+- Event: push (SSL verification enabled)
 
-Pushes to the configured branch trigger `goku deploy <app>` in the background. The signature is verified with HMAC-SHA256.
+Caddy proxies `/hooks/github/*` on the app domain to Goku — your app does not need that route. GitHub's `ping` should return `200 {"ok":true}`; pushes to the configured branch trigger `goku deploy <app>` in the background, while other branches/events return `200 {"ignored":true}`. The signature is verified with HMAC-SHA256.
 
 ## Updating Goku
 
