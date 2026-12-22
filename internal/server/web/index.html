@@ -4,7 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Goku</title>
-<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">
 <style>
   :root {
     color-scheme: light;
@@ -76,7 +80,8 @@
     top: 0;
     z-index: 10;
   }
-  .brand { display: flex; align-items: baseline; gap: 10px; }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .brand img { width: 32px; height: 32px; border-radius: 8px; }
   .brand h1 { margin: 0; font-size: 20px; letter-spacing: -.02em; }
   .brand span { color: var(--muted); font-size: 12px; font-family: var(--mono); }
   main { max-width: 1080px; margin: 0 auto; padding: 24px; }
@@ -113,6 +118,7 @@
     max-width: 380px; margin: 12vh auto; background: var(--surface);
     border: 1px solid var(--border); border-radius: var(--radius); padding: 24px;
   }
+  .login img { display: block; width: 72px; height: 72px; border-radius: 18px; margin-bottom: 14px; }
   .login h1 { margin: 0 0 4px; font-size: 20px; }
   .login p { margin: 0 0 18px; color: var(--muted); }
   .error { color: var(--bad); font-size: 13px; margin-top: 10px; white-space: pre-wrap; }
@@ -155,6 +161,7 @@
 </head>
 <body>
 <section id="login" class="login hidden">
+  <img src="/android-chrome-192x192.png" alt="Goku gopher logo">
   <h1>Goku</h1>
   <p>Enter the admin password from your <code>goku.toml</code>.</p>
   <form id="login-form">
@@ -170,6 +177,7 @@
 <div id="app" class="hidden">
   <header>
     <div class="brand">
+      <img src="/android-chrome-192x192.png" alt="">
       <h1>Goku</h1>
       <span id="root-path"></span>
     </div>

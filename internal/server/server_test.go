@@ -177,25 +177,44 @@ func TestIndexAndFaviconServe(t *testing.T) {
 	if !strings.Contains(string(body), "<title>Goku</title>") {
 		t.Fatalf("unexpected index body")
 	}
-	if !strings.Contains(string(body), `href="/favicon.svg"`) {
-		t.Fatalf("index missing favicon link")
+	for _, link := range []string{`href="/favicon.ico"`, `href="/favicon-32x32.png"`, `href="/apple-touch-icon.png"`, `href="/site.webmanifest"`} {
+		if !strings.Contains(string(body), link) {
+			t.Fatalf("index missing %s", link)
+		}
 	}
-	favicon, err := ts.Client().Get(ts.URL + "/favicon.svg")
-	if err != nil {
-		t.Fatal(err)
+	assets := []struct {
+		path        string
+		contentType string
+		prefix      string
+	}{
+		{"/favicon.ico", "image/x-icon", "\x00\x00\x01\x00"},
+		{"/favicon-16x16.png", "image/png", "\x89PNG"},
+		{"/favicon-32x32.png", "image/png", "\x89PNG"},
+		{"/apple-touch-icon.png", "image/png", "\x89PNG"},
+		{"/android-chrome-192x192.png", "image/png", "\x89PNG"},
+		{"/android-chrome-512x512.png", "image/png", "\x89PNG"},
+		{"/site.webmanifest", "application/manifest+json", "{"},
 	}
-	defer favicon.Body.Close()
-	if favicon.StatusCode != http.StatusOK {
-		t.Fatalf("favicon status = %d", favicon.StatusCode)
-	}
-	if ct := favicon.Header.Get("Content-Type"); ct != "image/svg+xml" {
-		t.Fatalf("favicon content-type = %q", ct)
-	}
-	faviconBody, err := io.ReadAll(favicon.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(faviconBody), "<svg") {
-		t.Fatalf("unexpected favicon body")
+	for _, asset := range assets {
+		resp, err := ts.Client().Get(ts.URL + asset.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != http.StatusOK {
+			resp.Body.Close()
+			t.Fatalf("%s status = %d", asset.path, resp.StatusCode)
+		}
+		if ct := resp.Header.Get("Content-Type"); ct != asset.contentType {
+			resp.Body.Close()
+			t.Fatalf("%s content-type = %q", asset.path, ct)
+		}
+		assetBody, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(string(assetBody), asset.prefix) {
+			t.Fatalf("%s has unexpected body", asset.path)
+		}
 	}
 }

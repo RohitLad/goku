@@ -27,8 +27,26 @@ import (
 //go:embed web/index.html
 var indexHTML []byte
 
-//go:embed web/favicon.svg
-var faviconSVG []byte
+//go:embed web/favicon.ico
+var faviconICO []byte
+
+//go:embed web/favicon-16x16.png
+var favicon16PNG []byte
+
+//go:embed web/favicon-32x32.png
+var favicon32PNG []byte
+
+//go:embed web/apple-touch-icon.png
+var appleTouchIconPNG []byte
+
+//go:embed web/android-chrome-192x192.png
+var androidChrome192PNG []byte
+
+//go:embed web/android-chrome-512x512.png
+var androidChrome512PNG []byte
+
+//go:embed web/site.webmanifest
+var webManifest []byte
 
 const (
 	sessionCookie    = "goku_session"
@@ -112,7 +130,13 @@ func New(configPath string) *Server {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", s.handleIndex)
-	mux.HandleFunc("GET /favicon.svg", s.handleFavicon)
+	mux.HandleFunc("GET /favicon.ico", staticAsset(faviconICO, "image/x-icon"))
+	mux.HandleFunc("GET /favicon-16x16.png", staticAsset(favicon16PNG, "image/png"))
+	mux.HandleFunc("GET /favicon-32x32.png", staticAsset(favicon32PNG, "image/png"))
+	mux.HandleFunc("GET /apple-touch-icon.png", staticAsset(appleTouchIconPNG, "image/png"))
+	mux.HandleFunc("GET /android-chrome-192x192.png", staticAsset(androidChrome192PNG, "image/png"))
+	mux.HandleFunc("GET /android-chrome-512x512.png", staticAsset(androidChrome512PNG, "image/png"))
+	mux.HandleFunc("GET /site.webmanifest", staticAsset(webManifest, "application/manifest+json"))
 	mux.HandleFunc("POST /api/login", s.handleLogin)
 	mux.HandleFunc("POST /api/logout", s.handleLogout)
 	mux.HandleFunc("GET /api/me", s.handleMe)
@@ -135,10 +159,12 @@ func (s *Server) loadConfig() (*config.Config, error) {
 	return config.Load(s.ConfigPath)
 }
 
-func (s *Server) handleFavicon(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "image/svg+xml")
-	w.Header().Set("Cache-Control", "public, max-age=86400")
-	_, _ = w.Write(faviconSVG)
+func staticAsset(body []byte, contentType string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", contentType)
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+		_, _ = w.Write(body)
+	}
 }
 
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {

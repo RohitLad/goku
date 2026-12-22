@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/goku-logo.svg" alt="Goku gopher logo" width="220">
+  <img src="assets/goku-logo.png" alt="Goku gopher logo" width="220">
 </p>
 
 # Goku
