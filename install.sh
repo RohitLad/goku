@@ -6,7 +6,7 @@
 # To install a specific branch or tag:
 #
 #   curl -fsSL https://raw.githubusercontent.com/RohitLad/goku/main/install.sh \
-#     | sudo env GOKU_REF=v0.1.0 bash
+#     | sudo env GOKU_REF=v0.2.0 bash
 #
 # Installs build prerequisites, downloads and builds Goku on the server for its
 # own CPU architecture, then runs `goku install` (which installs Caddy, Go, Node,
@@ -64,7 +64,10 @@ if [ -z "$src" ] || [ ! -f "${src}/go.mod" ]; then
 fi
 
 if ! command -v go >/dev/null 2>&1 && [ ! -x /usr/local/go/bin/go ]; then
-    version=$(sed -n 's/^toolchain go//p' "${src}/go.mod" | head -n 1)
+    version=$(sed -n 's/.*DefaultGoVersion = "\([^"]*\)".*/\1/p' "${src}/internal/config/config.go" | head -n 1)
+    if [ -z "$version" ]; then
+        version=$(sed -n 's/^toolchain go//p' "${src}/go.mod" | head -n 1)
+    fi
     if [ -z "$version" ]; then
         version=$(sed -n 's/^go //p' "${src}/go.mod" | head -n 1)
     fi

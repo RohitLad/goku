@@ -102,7 +102,7 @@ curl -fsSL https://raw.githubusercontent.com/RohitLad/goku/main/install.sh | sud
 
 ```shell
 curl -fsSL https://raw.githubusercontent.com/RohitLad/goku/main/install.sh \
-  | sudo env GOKU_REF=v0.1.0 bash
+  | sudo env GOKU_REF=v0.2.0 bash
 ```
 
 `goku install` then:
