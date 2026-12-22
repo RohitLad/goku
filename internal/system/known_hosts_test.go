@@ -1,10 +1,15 @@
 package system
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/RohitLad/goku/internal/config"
 )
 
 func TestAppendKnownHostsAddsMissingKeys(t *testing.T) {
@@ -47,6 +52,47 @@ func TestAppendKnownHostsAddsMissingKeys(t *testing.T) {
 	}
 	if added != 0 {
 		t.Fatalf("duplicate added = %d", added)
+	}
+}
+
+func TestEnsureGitHubKnownHostsUsesGokuSSHDir(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ssh_keys":["ssh-ed25519 AAAA","ssh-rsa BBBB"]}`))
+	}))
+	defer server.Close()
+	origURL := githubMetaURL
+	t.Cleanup(func() { githubMetaURL = origURL })
+	githubMetaURL = server.URL
+	cfg := config.Default()
+	cfg.Root = t.TempDir()
+	if err := EnsureGitHubKnownHosts(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	path := cfg.SSHKnownHostsPath()
+	if filepath.Dir(path) != cfg.SSHDir() {
+		t.Fatalf("known_hosts path = %q", path)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "github.com ssh-ed25519 AAAA") || !strings.Contains(string(data), "github.com ssh-rsa BBBB") {
+		t.Fatalf("known_hosts = %q", data)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("known_hosts mode = %o", info.Mode().Perm())
+	}
+	dirInfo, err := os.Stat(cfg.SSHDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dirInfo.Mode().Perm() != 0o700 {
+		t.Fatalf("ssh dir mode = %o", dirInfo.Mode().Perm())
 	}
 }
 

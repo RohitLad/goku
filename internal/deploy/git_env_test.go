@@ -18,33 +18,25 @@ func gitSSHCommand(env []string) string {
 	return value
 }
 
-func TestGitEnvAddsAcceptNewHostKeyByDefault(t *testing.T) {
-	t.Setenv("GIT_SSH_COMMAND", "")
-	t.Setenv("GIT_SSH", "")
-	got := gitSSHCommand(gitEnv(nil))
-	if got != "GIT_SSH_COMMAND=ssh -o StrictHostKeyChecking=accept-new" {
-		t.Fatalf("GIT_SSH_COMMAND = %q", got)
-	}
-}
-
-func TestGitEnvUsesAppSSHKey(t *testing.T) {
-	t.Setenv("GIT_SSH_COMMAND", "")
-	t.Setenv("GIT_SSH", "")
-	app := &config.App{SSHKey: "/root/.ssh/ai presence"}
-	got := gitSSHCommand(gitEnv(app))
-	for _, want := range []string{"StrictHostKeyChecking=accept-new", "-i '/root/.ssh/ai presence'", "IdentitiesOnly=yes"} {
+func TestGitEnvUsesGokuOwnedKeyAndKnownHosts(t *testing.T) {
+	t.Setenv("GIT_SSH_COMMAND", "ssh -i /custom/key")
+	cfg := config.Default()
+	cfg.Root = t.TempDir()
+	d := Deployer{Cfg: cfg}
+	got := gitSSHCommand(d.gitEnv())
+	for _, want := range []string{
+		"ssh -i '" + cfg.SSHKeyPath() + "'",
+		"IdentitiesOnly=yes",
+		"UserKnownHostsFile='" + cfg.SSHKnownHostsPath() + "'",
+		"StrictHostKeyChecking=accept-new",
+		"BatchMode=yes",
+	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("GIT_SSH_COMMAND = %q, missing %q", got, want)
 		}
 	}
-}
-
-func TestGitEnvPreservesConfiguredSSHCommand(t *testing.T) {
-	t.Setenv("GIT_SSH_COMMAND", "ssh -i /custom/key")
-	t.Setenv("GIT_SSH", "")
-	got := gitSSHCommand(gitEnv(&config.App{SSHKey: "/ignored"}))
-	if got != "GIT_SSH_COMMAND=ssh -i /custom/key" {
-		t.Fatalf("GIT_SSH_COMMAND = %q", got)
+	if strings.Contains(got, "/custom/key") {
+		t.Fatalf("inherited GIT_SSH_COMMAND leaked into %q", got)
 	}
 }
 

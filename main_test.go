@@ -3,7 +3,7 @@ package main
 import (
 	"errors"
 	"os"
-	"os/user"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -89,9 +89,6 @@ func TestRunAppCommandRunsBinaryInCurrentRelease(t *testing.T) {
 	configPath := filepath.Join(dir, "goku.toml")
 	cfg := config.Default()
 	cfg.Root = dir
-	if current, err := user.Current(); err == nil && current.Username != "" {
-		cfg.AppUser = current.Username
-	}
 	if err := cfg.Add(configPath, &config.App{
 		Name:     "demo",
 		Repo:     "r",
@@ -128,6 +125,38 @@ func TestRunAppCommandRunsBinaryInCurrentRelease(t *testing.T) {
 		t.Fatalf("missing app error = %v", err)
 	}
 	if err := cmdExec(configPath, []string{"demo"}); err == nil {
+		t.Fatal("expected usage error")
+	}
+}
+
+func TestCmdSSHKeyUsesGokuSSHDir(t *testing.T) {
+	if _, err := exec.LookPath("ssh-keygen"); err != nil {
+		t.Skip("ssh-keygen not available")
+	}
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "goku.toml")
+	cfg := config.Default()
+	cfg.Root = dir
+	if err := config.Save(configPath, cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(cfg.SSHDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg.SSHKnownHostsPath(), []byte("github.com ssh-ed25519 AAAA\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmdSSHKey(configPath, nil); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(cfg.SSHKeyPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("key mode = %o", info.Mode().Perm())
+	}
+	if err := cmdSSHKey(configPath, []string{"extra"}); err == nil {
 		t.Fatal("expected usage error")
 	}
 }

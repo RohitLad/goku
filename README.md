@@ -55,7 +55,8 @@ Goku is deliberately boring in the best way:
 - **Static Go binaries** built on the server with `CGO_ENABLED=0`.
 - **Releases, not containers** — build in a new release directory, migrate, then switch the `current` symlink. The old release keeps serving until the new one succeeds; 5 releases are kept.
 - **SQLite-friendly** — each app gets `shared/<app>/storage/`, with `DATABASE_URL=sqlite:storage/database.sqlite`, database queue/cache/session defaults, and its own `.env`.
-- **Inertia SSR included** — enable the `ssr` service and Goku builds `build:ssr`, ships `bootstrap/ssr/` + `node_modules/`, runs the Node renderer as `app_user`, and isolates each app's SSR port.
+- **Inertia SSR included** — enable the `ssr` service and Goku builds `build:ssr`, ships `bootstrap/ssr/` + `node_modules/`, runs the Node renderer as `goku-app`, and isolates each app's SSR port.
+- **Unprivileged builds** — frontend and Go builds run as `goku-app` in a disposable workspace, not as root; final releases are root-owned and read-only for the runtime user.
 - **Shared build caches** — Go, npm, and bun caches are shared across apps under `/srv/goku/cache`.
 - **One service template** — `goku-app@.service` runs every app role; Caddy config is one small fragment per app.
 - **Safe on existing servers** — `goku install` is idempotent and additive; it won't wipe your config, Caddy sites, or firewall.
@@ -104,8 +105,9 @@ curl -fsSL https://raw.githubusercontent.com/RohitLad/goku/main/install.sh | sud
 - apt-installs git, curl, openssh-client, Caddy, cron, tar, xz, unzip, sqlite3, and CA certificates
 - downloads and installs Go and Node if missing, and tries to install bun (optional)
 - creates `/srv/goku` and a default `/srv/goku/goku.toml` with a random admin password (printed once)
+- creates the unprivileged `goku-app` runtime user
 - installs `/usr/local/bin/goku`, `goku.service` (web UI/API), `goku-app@.service` (app processes), `/etc/cron.d/goku` (scheduler), and the Caddy import line
-- adds GitHub's published SSH host keys to `/root/.ssh/known_hosts`
+- prepares Goku's own SSH identity in `/srv/goku/ssh` and adds GitHub's published host keys there
 - starts cron, Caddy, and Goku
 
 Nothing else needs to be installed on the VPS manually.
@@ -117,27 +119,26 @@ ssh -L 9090:127.0.0.1:9090 root@your-server
 # then open http://127.0.0.1:9090
 ```
 
-Or set `domain` in `goku.toml` (e.g. `admin.example.com`) and run `goku install` to expose it through Caddy.
+Or set `domain` in `goku.toml` (e.g. `admin.example.com`) and run `goku install` to expose it through Caddy. An `admin_password` is required whenever `domain` is set or `listen` is non-loopback — Goku refuses to validate/expose an unauthenticated admin UI.
 
 On Linux, CLI commands that manage the server (`install`, `update`, `add`, `list`, `deploy`, `restart`, `logs`, `remove`, `env`, `exec`, `password`, `ssh-key`, `serve`, and `<app>` shortcuts) automatically re-run themselves through `sudo` when invoked as a non-root user, so you don't need to prefix every command with `sudo` (you may still be prompted for your sudo password). Internal entrypoints `goku run` and `goku schedule` never elevate.
 
-## Private repositories (SSH keys)
+## Private repositories (SSH key)
 
-Goku clones and builds as `root`. Run:
+Goku owns exactly one SSH identity, kept root-only under `/srv/goku/ssh/`:
+
+- `/srv/goku/ssh/id_ed25519` — private key
+- `/srv/goku/ssh/known_hosts` — Goku's host keys (seeded with GitHub's)
+
+Run:
 
 ```shell
 goku ssh-key
 ```
 
-It shows your root key (or generates `/root/.ssh/id_ed25519`) and prints the public key. Add that key to GitHub — either as an account SSH key or as the repository's **Deploy key**.
+It shows Goku's key (or generates it during install) and prints the public key. Add that key to GitHub — either as an account SSH key or as the repository's **Deploy key**. No root `~/.ssh`, SSH agent forwarding, or per-app keys are needed.
 
-You can also set a per-app key path:
-
-```shell
-goku add my-app --repo git@github.com:you/my-app.git --ssh-key /root/.ssh/my-app-key
-```
-
-or `ssh_key = "/root/.ssh/my-app-key"` in `goku.toml` / the UI. Goku seeds GitHub host keys during install/deploy and falls back to `StrictHostKeyChecking=accept-new`.
+Goku clones/fetches as root using that key explicitly, then copies the checkout to an unprivileged build workspace owned by `goku-app`. Git falls back to `StrictHostKeyChecking=accept-new` while still pinning `known_hosts` to `/srv/goku/ssh/known_hosts`.
 
 ## Adding an app
 
@@ -160,7 +161,6 @@ Useful flags:
 - `--env-file <path>` — import a dotenv file (repeatable; `-` reads stdin)
 - `--env KEY=VALUE` — overrides values from `--env-file`
 - `--webhook-secret ...` — enables GitHub push auto-deploy
-- `--ssh-key <path>` — private key for SSH clones (optional)
 
 `--env-file` is a path **on the server**. You can pipe your laptop's `.env` over SSH without leaving a copy:
 
@@ -186,21 +186,23 @@ goku deploy my-app
 
 A deploy:
 
-1. Clones or fetches the configured branch into `apps/<app>`
-2. Builds the frontend if `package.json` exists — detects `bun.lock`, `pnpm-lock.yaml`, `yarn.lock`, or `package-lock.json` and runs `build` (`build:ssr` when `ssr` is enabled; fails if `bootstrap/ssr/app.js` is missing)
-3. Builds the static Go binary (`CGO_ENABLED=0 go build -trimpath -ldflags="-s -w"`) using a shared Go cache
-4. Copies `public/` into a new release directory, plus `bootstrap/ssr/` and `node_modules/` when `ssr` is enabled
-5. Generates `shared/<app>/.env` from `goku.toml` and links `.env` + `storage/`
-6. Runs `./app migrate --force` as `app_user`
-7. Switches `current/<app>`, enables/restarts the selected systemd services (including `ssr`), updates Caddy, and keeps the 5 newest releases
+1. Clones or fetches the configured branch into root-owned `apps/<app>`
+2. Copies the checkout into a disposable build workspace under `cache/build/` owned by `goku-app`
+3. Builds the frontend as `goku-app` if `package.json` exists — detects `bun.lock`, `pnpm-lock.yaml`, `yarn.lock`, or `package-lock.json` and runs `build` (`build:ssr` when `ssr` is enabled; fails if `bootstrap/ssr/app.js` is missing)
+4. Builds the static Go binary as `goku-app` (`CGO_ENABLED=0 go build -trimpath -ldflags="-s -w"`) using shared caches under `cache/`
+5. Copies the app binary and `public/` into a new release directory, plus `bootstrap/ssr/` and `node_modules/` when `ssr` is enabled
+6. Generates `shared/<app>/.env` from `goku.toml` and links `.env` + `storage/`
+7. Seals the release as root-owned, read/execute-only for `goku-app`
+8. Runs `./app migrate --force` as `goku-app`
+9. Switches `current/<app>`, enables/restarts the selected systemd services (including `ssr`), updates Caddy, and keeps the 5 newest releases
 
-For `ssr`, Goku runs `node bootstrap/ssr/app.js` in `current/<app>` as `app_user`. A small preload shim binds the renderer to `127.0.0.1` and the app's `ssr_port` (Laravel Go's default Vite setup otherwise hardcodes `0.0.0.0:13714`), so multiple apps can run SSR on one VPS. The renderer reads its port from `shared/<app>/.env`, so it never needs access to root-only `goku.toml`.
+For `ssr`, Goku runs `node bootstrap/ssr/app.js` in `current/<app>` as `goku-app`. A small preload shim binds the renderer to `127.0.0.1` and the app's `ssr_port` (Laravel Go's default Vite setup otherwise hardcodes `0.0.0.0:13714`), so multiple apps can run SSR on one VPS. The renderer reads its port from `shared/<app>/.env`, so it never needs access to root-only `goku.toml`.
 
 Builds are serialized so two deploys don't fight over RAM on a small VPS. The old release keeps serving until the new build and migrations succeed.
 
 ## Running app commands
 
-Run any command from your app binary as `app_user` in the current release (with `shared/<app>/.env` and `storage/` linked).
+Run any command from your app binary as `goku-app` in the current release (with `shared/<app>/.env` and `storage/` linked).
 
 Short form:
 
@@ -264,7 +266,18 @@ goku update <tag>      # or a release tag
 
 Goku deliberately does **not** create SSH users, edit `sshd_config`, or disable root/password login — those can lock you out and are likely already handled by your VPS provider or existing setup.
 
-App processes run as `app_user` (default `www-data`) with their own release, storage, SQLite database, port, environment file, and systemd instances. The `goku` service itself runs as root because it manages systemd, Caddy, and `/srv/goku`; its API binds to `127.0.0.1` by default and requires the admin password when exposed through Caddy.
+Goku uses exactly two OS identities:
+
+- `root` — the control plane (`goku.service`, CLI, systemd, Caddy, firewall, git clone/fetch with the root-only SSH key)
+- `goku-app` — one unprivileged, non-login system user that runs every app role and every build
+
+App processes run as `goku-app` with their own release, storage, SQLite database, port, environment file, and systemd instances. Releases are root-owned and read-only for `goku-app`; only `shared/<app>/` (`.env`, `storage/`) is writable. `goku-app` cannot read `goku.toml` or `/srv/goku/ssh/`.
+
+Tradeoff: because all apps share `goku-app`, apps on the same VPS can read each other's `.env` and `storage/`/SQLite data. That's intentional for a single-admin, single-tenant VPS; per-app users or containers would be the next step only for untrusted multi-tenant apps.
+
+The `goku` API binds to `127.0.0.1` by default. When exposed via Caddy or a non-loopback `listen`, `admin_password` is mandatory, login is rate-limited (5 failures / 15 minutes / IP), the session cookie is `HttpOnly`, `Secure` on HTTPS, `SameSite=Lax`, and expires after 7 days.
+
+Systemd app units are hardened with `NoNewPrivileges`, `PrivateTmp`, `ProtectSystem=full`, `ProtectHome`, `ProtectKernelTunables`, `ProtectKernelModules`, `ProtectControlGroups`, and `RestrictSUIDSGID`.
 
 ## CLI reference
 
@@ -279,11 +292,11 @@ goku logs <name> [web|queue|scheduler|ssr] [lines]
 goku env import <app> <file|->
 goku env set <app> KEY=VALUE...
 goku env show <app>
-goku <app> <command> [args...]        # run a console command as app_user
+goku <app> <command> [args...]        # run a console command as goku-app
 goku exec <app> -- <command...>
 goku remove <app>                     # keeps shared/<app>/storage and SQLite data
 goku password [new-password]
-goku ssh-key [path]
+goku ssh-key
 goku schedule                         # cron entrypoint for scheduler apps
 goku version
 goku update [ref]
@@ -295,8 +308,7 @@ goku update [ref]
 root = "/srv/goku"
 listen = "127.0.0.1:9090"
 domain = "admin.example.com"       # optional: expose the UI via Caddy
-admin_password = "..."             # 0600 file; empty disables login
-app_user = "www-data"
+admin_password = "..."             # required when domain is set or listen is non-loopback
 go_version = "1.27.4"              # used by goku install if Go is missing
 node_major = "24"                  # used by goku install if Node is missing
 manage_firewall = true             # false leaves firewall setup to the provider
@@ -309,7 +321,6 @@ port = 8100
 ssr_port = 13714                   # only when "ssr" is in services
 services = ["web", "queue", "scheduler"] # add "ssr" for Inertia SSR
 webhook_secret = ""
-ssh_key = ""                       # optional: private key path for SSH clones
 
 [apps.my-app.env]
 APP_ENV = "production"

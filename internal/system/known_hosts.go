@@ -8,23 +8,20 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
+
+	"github.com/RohitLad/goku/internal/config"
 )
 
-const (
-	githubMetaURL      = "https://api.github.com/meta"
-	githubHost         = "github.com"
-	rootKnownHostsFile = "/root/.ssh/known_hosts"
-)
+const githubHost = "github.com"
 
-// EnsureGitHubKnownHosts adds GitHub's published SSH host keys to root's known_hosts.
-func EnsureGitHubKnownHosts(ctx context.Context) error {
-	if runtime.GOOS != "linux" || os.Geteuid() != 0 {
-		return nil
-	}
-	if knownHostsHasHost(rootKnownHostsFile, githubHost) {
+var githubMetaURL = "https://api.github.com/meta"
+
+// EnsureGitHubKnownHosts adds GitHub's published SSH host keys to Goku's known_hosts file.
+func EnsureGitHubKnownHosts(ctx context.Context, cfg *config.Config) error {
+	path := cfg.SSHKnownHostsPath()
+	if knownHostsHasHost(path, githubHost) {
 		return nil
 	}
 	keys, err := fetchGitHubHostKeys(ctx)
@@ -42,7 +39,7 @@ func EnsureGitHubKnownHosts(ctx context.Context) error {
 		}
 		lines = append(lines, githubHost+" "+key)
 	}
-	_, err = appendKnownHosts(rootKnownHostsFile, lines)
+	_, err = appendKnownHosts(path, lines)
 
 	return err
 }
@@ -113,6 +110,9 @@ func appendKnownHosts(path string, lines []string) (int, error) {
 	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return 0, err
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
 		return 0, err
 	}
 	content := existing

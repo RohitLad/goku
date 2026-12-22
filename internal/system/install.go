@@ -38,10 +38,6 @@ func Install(ctx context.Context, cfg *config.Config, configPath string, log fun
 	if err := installPackages(ctx, log); err != nil {
 		return err
 	}
-	log("Ensuring GitHub SSH host keys")
-	if err := EnsureGitHubKnownHosts(ctx); err != nil {
-		log("Warning: could not add GitHub SSH host keys: " + err.Error())
-	}
 	if err := installGo(ctx, cfg, log); err != nil {
 		return err
 	}
@@ -55,6 +51,15 @@ func Install(ctx context.Context, cfg *config.Config, configPath string, log fun
 	}
 	if err := prepareRootDirs(cfg); err != nil {
 		return err
+	}
+	log("Preparing Goku SSH identity")
+	if _, _, created, err := EnsureSSHKey(cfg); err != nil {
+		log("Warning: could not prepare SSH key: " + err.Error())
+	} else if created {
+		log("Generated SSH key at " + cfg.SSHKeyPath() + " (run 'goku ssh-key' to show it)")
+	}
+	if err := EnsureGitHubKnownHosts(ctx, cfg); err != nil {
+		log("Warning: could not add GitHub SSH host keys: " + err.Error())
 	}
 	if err := copySelf(); err != nil {
 		return err
@@ -246,11 +251,11 @@ func enableCorepack(ctx context.Context, log func(string)) {
 }
 
 func ensureAppUser(cfg *config.Config, log func(string)) error {
-	if _, err := user.Lookup(cfg.AppUser); err == nil {
+	if _, err := user.Lookup(config.AppUser); err == nil {
 		return nil
 	}
-	log("Creating user " + cfg.AppUser)
-	return runCmd(context.Background(), log, "", "useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", cfg.AppUser)
+	log("Creating user " + config.AppUser)
+	return runCmd(context.Background(), log, "", "useradd", "--system", "--user-group", "--no-create-home", "--shell", "/usr/sbin/nologin", config.AppUser)
 }
 
 func prepareRootDirs(cfg *config.Config) error {
@@ -260,11 +265,21 @@ func prepareRootDirs(cfg *config.Config) error {
 		filepath.Join(cfg.Root, "releases"),
 		filepath.Join(cfg.Root, "shared"),
 		filepath.Join(cfg.Root, "current"),
-		filepath.Join(cfg.Root, "cache"),
+		cfg.CacheDir(),
+		filepath.Join(cfg.CacheDir(), "home"),
 	} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err
 		}
+	}
+	if err := os.Chmod(filepath.Join(cfg.Root, "apps"), 0o700); err != nil {
+		return err
+	}
+	if err := os.Chmod(cfg.SSHDir(), 0o700); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := ChownAppTree(cfg, cfg.CacheDir()); err != nil {
+		return err
 	}
 
 	return nil
@@ -309,14 +324,27 @@ func copySelf() error {
 }
 
 func writeUnits(cfg *config.Config, configPath string) error {
-	gokuUnit := fmt.Sprintf(`[Unit]
+	units := map[string]string{
+		"/etc/systemd/system/goku.service":      renderGokuUnit(cfg, configPath),
+		"/etc/systemd/system/goku-app@.service": renderAppUnit(cfg),
+	}
+	for path, body := range units {
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func renderGokuUnit(cfg *config.Config, configPath string) string {
+	return fmt.Sprintf(`[Unit]
 Description=Goku app manager
 After=network-online.target caddy.service
 Wants=network-online.target
 
 [Service]
 WorkingDirectory=%s
-Environment=HOME=/root
 Environment=GOKU_CONFIG=%s
 Environment=GOKU_ROOT=%s
 ExecStart=%s serve
@@ -326,7 +354,10 @@ RestartSec=2
 [Install]
 WantedBy=multi-user.target
 `, cfg.Root, configPath, cfg.Root, binPath)
-	appUnit := fmt.Sprintf(`[Unit]
+}
+
+func renderAppUnit(cfg *config.Config) string {
+	return fmt.Sprintf(`[Unit]
 Description=Goku app %%i
 After=network-online.target
 Wants=network-online.target
@@ -339,20 +370,18 @@ ExecStart=%s run %%i
 Restart=always
 RestartSec=2
 TimeoutStopSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
 
 [Install]
 WantedBy=multi-user.target
-`, cfg.AppUser, cfg.AppUser, cfg.Root, binPath)
-	for path, body := range map[string]string{
-		"/etc/systemd/system/goku.service":      gokuUnit,
-		"/etc/systemd/system/goku-app@.service": appUnit,
-	} {
-		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
-			return err
-		}
-	}
-
-	return nil
+`, config.AppUser, config.AppUser, cfg.Root, binPath)
 }
 
 func writeCron(cfg *config.Config, configPath string) error {
