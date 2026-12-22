@@ -104,7 +104,7 @@ curl -fsSL https://raw.githubusercontent.com/RohitLad/goku/main/install.sh \
 
 - apt-installs git, curl, openssh-client, Caddy, cron, tar, xz, unzip, sqlite3, and CA certificates
 - downloads and installs Go and Node if missing, and tries to install bun (optional)
-- creates `/srv/goku` and a default `/srv/goku/goku.toml` with a random admin password (printed once)
+- creates `/srv/goku` and `/srv/goku/goku.toml`; on first install it prompts for an optional admin UI domain and admin password. Leave the domain blank to keep the UI loopback-only; leave the password blank to generate one (printed once). Non-interactive installs skip the prompts and use those defaults
 - creates the unprivileged `goku-app` runtime user
 - installs `/usr/local/bin/goku`, `goku.service` (web UI/API), `goku-app@.service` (app processes), `/etc/cron.d/goku` (scheduler), and the Caddy import line
 - prepares Goku's own SSH identity in `/srv/goku/ssh` and adds GitHub's published host keys there
@@ -112,14 +112,22 @@ curl -fsSL https://raw.githubusercontent.com/RohitLad/goku/main/install.sh \
 
 Nothing else needs to be installed on the VPS manually.
 
-The web UI listens on `127.0.0.1:9090` by default. Access it over an SSH tunnel:
+The web UI listens on `127.0.0.1:9090` by default. If you left the admin domain blank during first install, access it over an SSH tunnel:
 
 ```shell
 ssh -L 9090:127.0.0.1:9090 root@your-server
 # then open http://127.0.0.1:9090
 ```
 
-Or set `domain` in `goku.toml` (e.g. `admin.example.com`) and run `goku install` to expose it through Caddy. An `admin_password` is required whenever `domain` is set or `listen` is non-loopback — Goku refuses to validate/expose an unauthenticated admin UI.
+To expose it through Caddy on a domain (e.g. `admin.example.com`), point the domain's DNS at the VPS and run:
+
+```shell
+goku domain admin.example.com    # sets top-level domain and reloads Caddy
+goku domain                      # show the current admin domain
+goku domain --clear              # go back to loopback-only
+```
+
+You can also set `domain` in `goku.toml` and run `goku install`. An `admin_password` is required whenever `domain` is set or `listen` is non-loopback — Goku refuses to validate/expose an unauthenticated admin UI. Change or generate it with `goku password [new-password]`.
 
 On Linux, CLI commands that manage the server (`install`, `update`, `add`, `list`, `deploy`, `restart`, `logs`, `remove`, `env`, `exec`, `password`, `ssh-key`, `serve`, and `<app>` shortcuts) automatically re-run themselves through `sudo` when invoked as a non-root user, so you don't need to prefix every command with `sudo` (you may still be prompted for your sudo password). Internal entrypoints `goku run` and `goku schedule` never elevate.
 
@@ -142,7 +150,7 @@ Goku clones/fetches as root using that key explicitly, then copies the checkout 
 
 ## Adding an app
 
-Use the web UI at `http://your-server:9090` and click **Add app**, or use the CLI:
+Use the web UI (via your admin domain or an SSH tunnel; see Quick start) and click **Add app**, or use the CLI:
 
 ```shell
 goku add my-app \
@@ -295,7 +303,8 @@ goku env show <app>
 goku <app> <command> [args...]        # run a console command as goku-app
 goku exec <app> -- <command...>
 goku remove <app>                     # keeps shared/<app>/storage and SQLite data
-goku password [new-password]
+goku password [new-password]          # set/generate admin password
+goku domain [domain|--clear]          # show/set/clear admin UI domain
 goku ssh-key
 goku schedule                         # cron entrypoint for scheduler apps
 goku version
@@ -307,8 +316,8 @@ goku update [ref]
 ```toml
 root = "/srv/goku"
 listen = "127.0.0.1:9090"
-domain = "admin.example.com"       # optional: expose the UI via Caddy
-admin_password = "..."             # required when domain is set or listen is non-loopback
+domain = "admin.example.com"       # optional: expose the UI via Caddy (goku domain <domain>)
+admin_password = "..."             # required when domain is set or listen is non-loopback (auto-generated if blank at first install)
 go_version = "1.27.4"              # used by goku install if Go is missing
 node_major = "24"                  # used by goku install if Node is missing
 manage_firewall = true             # false leaves firewall setup to the provider
