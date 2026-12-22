@@ -5,36 +5,39 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
+
+	"github.com/RohitLad/goku/internal/config"
 )
 
-const defaultSSHKeyPath = "/root/.ssh/id_ed25519"
-
-// EnsureSSHKey returns an existing private/public key pair or generates a new ed25519 key.
-func EnsureSSHKey(path string) (keyPath, publicKey string, created bool, err error) {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		path = findDefaultSSHKeyPath()
-	}
-	if data, readErr := os.ReadFile(path + ".pub"); readErr == nil {
+// EnsureSSHKey returns Goku's existing SSH key or generates a new ed25519 key.
+func EnsureSSHKey(cfg *config.Config) (keyPath, publicKey string, created bool, err error) {
+	keyPath = cfg.SSHKeyPath()
+	if data, readErr := os.ReadFile(keyPath + ".pub"); readErr == nil {
 		if pub := firstLine(string(data)); pub != "" {
-			return path, pub, false, nil
+			return keyPath, pub, false, nil
 		}
 	}
-	if _, statErr := os.Stat(path); statErr == nil {
-		pub, pubErr := publicKeyFromPrivate(path)
+	if _, statErr := os.Stat(keyPath); statErr == nil {
+		pub, pubErr := publicKeyFromPrivate(keyPath)
 		if pubErr != nil {
 			return "", "", false, pubErr
 		}
 
-		return path, pub, false, nil
+		return keyPath, pub, false, nil
 	}
 	sshKeygen, err := exec.LookPath("ssh-keygen")
 	if err != nil {
 		return "", "", false, errors.New("ssh-keygen is required to generate an SSH key")
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err := os.MkdirAll(cfg.Root, 0o755); err != nil {
+		return "", "", false, err
+	}
+	dir := cfg.SSHDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", "", false, err
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
 		return "", "", false, err
 	}
 	hostname, _ := os.Hostname()
@@ -42,12 +45,12 @@ func EnsureSSHKey(path string) (keyPath, publicKey string, created bool, err err
 	if hostname != "" {
 		comment += "@" + hostname
 	}
-	cmd := exec.Command(sshKeygen, "-q", "-t", "ed25519", "-N", "", "-C", comment, "-f", path)
+	cmd := exec.Command(sshKeygen, "-q", "-t", "ed25519", "-N", "", "-C", comment, "-f", keyPath)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return "", "", false, fmt.Errorf("ssh-keygen: %w: %s", err, strings.TrimSpace(string(out)))
 	}
-	_ = os.Chmod(path, 0o600)
-	data, err := os.ReadFile(path + ".pub")
+	_ = os.Chmod(keyPath, 0o600)
+	data, err := os.ReadFile(keyPath + ".pub")
 	if err != nil {
 		return "", "", false, err
 	}
@@ -56,18 +59,7 @@ func EnsureSSHKey(path string) (keyPath, publicKey string, created bool, err err
 		return "", "", false, errors.New("ssh-keygen produced an empty public key")
 	}
 
-	return path, pub, true, nil
-}
-
-func findDefaultSSHKeyPath() string {
-	for _, name := range []string{"id_ed25519", "id_ecdsa", "id_rsa"} {
-		candidate := filepath.Join("/root/.ssh", name)
-		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-			return candidate
-		}
-	}
-
-	return defaultSSHKeyPath
+	return keyPath, pub, true, nil
 }
 
 func publicKeyFromPrivate(path string) (string, error) {

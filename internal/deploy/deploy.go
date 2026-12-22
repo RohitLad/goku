@@ -65,7 +65,12 @@ func (d *Deployer) Deploy(ctx context.Context, name string) (release string, err
 		return "", err
 	}
 	if strings.HasPrefix(app.Repo, "git@") || strings.HasPrefix(app.Repo, "ssh://") {
-		if err := system.EnsureGitHubKnownHosts(ctx); err != nil {
+		if _, _, created, err := system.EnsureSSHKey(d.Cfg); err != nil {
+			d.logf("Warning: could not prepare SSH key: %v", err)
+		} else if created {
+			d.logf("Generated SSH key at %s; run 'goku ssh-key' and add it to GitHub", d.Cfg.SSHKeyPath())
+		}
+		if err := system.EnsureGitHubKnownHosts(ctx, d.Cfg); err != nil {
 			d.logf("Warning: could not add GitHub SSH host keys: %v", err)
 		}
 	}
@@ -92,17 +97,31 @@ func (d *Deployer) Deploy(ctx context.Context, name string) (release string, err
 		_ = os.RemoveAll(releaseDir)
 	}()
 
-	if err := d.buildFrontend(ctx, app); err != nil {
+	buildDir := filepath.Join(d.Cfg.CacheDir(), "build", app.Name+"-"+version)
+	if err := os.MkdirAll(buildDir, 0o755); err != nil {
 		return "", err
 	}
-	if err := d.buildGo(ctx, app, release); err != nil {
+	defer os.RemoveAll(buildDir)
+	if err := copyDir(d.Cfg.AppDir(app.Name), buildDir); err != nil {
+		return "", fmt.Errorf("copying checkout to build dir: %w", err)
+	}
+	if err := system.ChownAppTree(d.Cfg, buildDir); err != nil {
+		return "", fmt.Errorf("chowning build dir: %w", err)
+	}
+	if err := d.buildFrontend(ctx, app, buildDir); err != nil {
 		return "", err
 	}
-	if err := copyPublic(d.Cfg.AppDir(app.Name), release); err != nil {
+	if err := d.buildGo(ctx, app, buildDir); err != nil {
+		return "", err
+	}
+	if err := copyFile(filepath.Join(buildDir, "app"), filepath.Join(release, "app"), 0o755); err != nil {
+		return "", fmt.Errorf("copying app binary: %w", err)
+	}
+	if err := copyPublic(buildDir, release); err != nil {
 		return "", err
 	}
 	if app.HasService(config.ServiceSSR) {
-		if err := copySSR(d.Cfg.AppDir(app.Name), release); err != nil {
+		if err := copySSR(buildDir, release); err != nil {
 			return "", err
 		}
 	}
@@ -137,8 +156,14 @@ func (d *Deployer) ensureDirs(app *config.App) error {
 		d.Cfg.SharedDir(app.Name),
 		filepath.Join(d.Cfg.Root, "current"),
 		d.Cfg.CacheDir(),
+		filepath.Join(d.Cfg.CacheDir(), "home"),
 	} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	for _, dir := range []string{d.Cfg.CacheDir(), filepath.Join(d.Cfg.CacheDir(), "home")} {
+		if err := system.ChownApp(d.Cfg, dir); err != nil {
 			return err
 		}
 	}
@@ -153,7 +178,7 @@ func (d *Deployer) syncRepo(ctx context.Context, app *config.App) (string, error
 		if err := os.MkdirAll(filepath.Dir(repoDir), 0o755); err != nil {
 			return "", err
 		}
-		if err := d.run(ctx, d.Cfg.Root, gitEnv(app), "git", "clone", "--branch", app.Branch, app.Repo, repoDir); err != nil {
+		if err := d.run(ctx, d.Cfg.Root, d.gitEnv(), "git", "clone", "--branch", app.Branch, app.Repo, repoDir); err != nil {
 			return "", fmt.Errorf("clone: %w%s", err, sshRepoHint(app))
 		}
 	} else if err != nil {
@@ -163,7 +188,7 @@ func (d *Deployer) syncRepo(ctx context.Context, app *config.App) (string, error
 		if err := d.run(ctx, repoDir, nil, "git", "remote", "set-url", "origin", app.Repo); err != nil {
 			_ = d.run(ctx, repoDir, nil, "git", "remote", "add", "origin", app.Repo)
 		}
-		if err := d.run(ctx, repoDir, gitEnv(app), "git", "fetch", "--prune", "origin", app.Branch); err != nil {
+		if err := d.run(ctx, repoDir, d.gitEnv(), "git", "fetch", "--prune", "origin", app.Branch); err != nil {
 			return "", fmt.Errorf("fetch: %w%s", err, sshRepoHint(app))
 		}
 		if err := d.run(ctx, repoDir, nil, "git", "checkout", "-q", "-B", app.Branch, "FETCH_HEAD"); err != nil {
@@ -184,8 +209,7 @@ func (d *Deployer) syncRepo(ctx context.Context, app *config.App) (string, error
 	return strings.TrimSpace(commit), nil
 }
 
-func (d *Deployer) buildFrontend(ctx context.Context, app *config.App) error {
-	repoDir := d.Cfg.AppDir(app.Name)
+func (d *Deployer) buildFrontend(ctx context.Context, app *config.App, repoDir string) error {
 	pkgPath := filepath.Join(repoDir, "package.json")
 	data, err := os.ReadFile(pkgPath)
 	if errors.Is(err, os.ErrNotExist) {
@@ -289,34 +313,36 @@ func detectPackageManagerWith(repoDir string, lookPath func(string) (string, err
 func (d *Deployer) runTool(ctx context.Context, dir string, pm packageManager, args ...string) error {
 	all := append(append([]string(nil), pm.prefix...), args...)
 
-	return d.run(ctx, dir, d.buildEnv(), pm.binary, all...)
+	return d.runApp(ctx, dir, d.buildEnv(), pm.binary, all...)
 }
 
-func (d *Deployer) buildGo(ctx context.Context, app *config.App, release string) error {
-	repoDir := d.Cfg.AppDir(app.Name)
+func (d *Deployer) runApp(ctx context.Context, dir string, env []string, name string, args ...string) error {
+	d.logf("$ %s %s", name, strings.Join(args, " "))
+	log := func(line string) { d.logf("%s", line) }
+
+	return system.RunAsAppEnv(ctx, d.Cfg, dir, env, log, name, args...)
+}
+
+func (d *Deployer) buildGo(ctx context.Context, app *config.App, repoDir string) error {
 	if _, err := os.Stat(filepath.Join(repoDir, "go.mod")); err != nil {
 		return errors.New("no go.mod found in repository root")
 	}
 	d.logf("Building Go binary (%s/%s)", runtime.GOOS, runtime.GOARCH)
-	bin := filepath.Join(release, "app")
-	if err := d.run(ctx, repoDir, d.buildEnv(), "go", "build", "-trimpath", "-ldflags=-s -w", "-o", bin, "."); err != nil {
+	bin := filepath.Join(repoDir, "app")
+	if err := d.runApp(ctx, repoDir, d.buildEnv(), "go", "build", "-trimpath", "-ldflags=-s -w", "-o", bin, "."); err != nil {
 		return fmt.Errorf("go build: %w", err)
 	}
 
 	return nil
 }
 
-func gitEnv(app *config.App) []string {
-	env := os.Environ()
-	if os.Getenv("GIT_SSH_COMMAND") == "" && os.Getenv("GIT_SSH") == "" {
-		cmd := "ssh -o StrictHostKeyChecking=accept-new"
-		if app != nil && strings.TrimSpace(app.SSHKey) != "" {
-			cmd += " -i " + shellQuote(strings.TrimSpace(app.SSHKey)) + " -o IdentitiesOnly=yes"
-		}
-		env = append(env, "GIT_SSH_COMMAND="+cmd)
-	}
-
-	return env
+func (d *Deployer) gitEnv() []string {
+	cmd := "ssh -i " + shellQuote(d.Cfg.SSHKeyPath()) +
+		" -o IdentitiesOnly=yes" +
+		" -o UserKnownHostsFile=" + shellQuote(d.Cfg.SSHKnownHostsPath()) +
+		" -o StrictHostKeyChecking=accept-new" +
+		" -o BatchMode=yes"
+	return append(os.Environ(), "GIT_SSH_COMMAND="+cmd)
 }
 
 func shellQuote(value string) string {
@@ -325,7 +351,7 @@ func shellQuote(value string) string {
 
 func sshRepoHint(app *config.App) string {
 	if strings.HasPrefix(app.Repo, "git@") || strings.HasPrefix(app.Repo, "ssh://") {
-		return " (SSH auth failed: Goku clones as root; run 'goku ssh-key' and add the printed key to GitHub, or set ssh_key)"
+		return " (SSH auth failed: run 'goku ssh-key' and add the printed key to GitHub)"
 	}
 
 	return ""
@@ -334,6 +360,7 @@ func sshRepoHint(app *config.App) string {
 func (d *Deployer) buildEnv() []string {
 	cache := d.Cfg.CacheDir()
 	return append(os.Environ(),
+		"HOME="+filepath.Join(cache, "home"),
 		"GOCACHE="+filepath.Join(cache, "go-build"),
 		"GOMODCACHE="+filepath.Join(cache, "go-mod"),
 		"npm_config_cache="+filepath.Join(cache, "npm"),
@@ -362,6 +389,27 @@ func copySSR(repoDir, release string) error {
 	}
 
 	return nil
+}
+
+func copyFile(src, dst string, mode os.FileMode) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+
+	return out.Close()
 }
 
 func copyDir(src, dst string) error {

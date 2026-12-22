@@ -92,7 +92,7 @@ func WriteEnvFile(cfg *config.Config, app *config.App) error {
 		return err
 	}
 
-	return chownFile(cfg, path)
+	return ChownApp(cfg, path)
 }
 
 func dotenvValue(value string) string {
@@ -125,7 +125,7 @@ func EnsureStorage(cfg *config.Config, app *config.App) error {
 		return err
 	}
 
-	return chownTree(cfg, cfg.SharedDir(app.Name))
+	return ChownAppTree(cfg, cfg.SharedDir(app.Name))
 }
 
 // PrepareRelease links env and storage into a release and gives it to the app user.
@@ -146,7 +146,7 @@ func PrepareRelease(cfg *config.Config, app *config.App, release string) error {
 		}
 	}
 
-	return chownTree(cfg, release)
+	return SealRelease(cfg, release)
 }
 
 // Activate switches current to release, syncs systemd units, and updates Caddy.
@@ -243,7 +243,7 @@ func ReconcileCaddy(ctx context.Context, cfg *config.Config, app *config.App, lo
 // WriteAdminCaddy updates Goku's own admin domain fragment.
 func WriteAdminCaddy(cfg *config.Config, log func(string)) error {
 	path := filepath.Join(CaddyAppsDir, "goku-admin.caddy")
-	if cfg.Domain == "" {
+	if cfg.Domain == "" || strings.TrimSpace(cfg.AdminPassword) == "" {
 		_ = os.Remove(path)
 		return nil
 	}
@@ -539,12 +539,20 @@ func SystemStatus(ctx context.Context, cfg *config.Config, app *config.App) map[
 	return status
 }
 
-// RunAsApp runs a command as the configured app user in dir.
+// RunAsApp runs a command as the app runtime user in dir.
 func RunAsApp(ctx context.Context, cfg *config.Config, dir string, log func(string), name string, args ...string) error {
+	return RunAsAppEnv(ctx, cfg, dir, os.Environ(), log, name, args...)
+}
+
+// RunAsAppEnv runs a command as the app runtime user with a specific environment.
+func RunAsAppEnv(ctx context.Context, cfg *config.Config, dir string, env []string, log func(string), name string, args ...string) error {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
-	cmd.Env = os.Environ()
-	if uid, gid, ok, err := appOwner(cfg); err != nil {
+	if env == nil {
+		env = os.Environ()
+	}
+	cmd.Env = env
+	if uid, gid, ok, err := appOwner(); err != nil {
 		return err
 	} else if ok {
 		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}}
@@ -561,13 +569,13 @@ func RunAsApp(ctx context.Context, cfg *config.Config, dir string, log func(stri
 	return nil
 }
 
-func appOwner(cfg *config.Config) (uid, gid int, ok bool, err error) {
+func appOwner() (uid, gid int, ok bool, err error) {
 	if os.Geteuid() != 0 {
 		return 0, 0, false, nil
 	}
-	u, err := user.Lookup(cfg.AppUser)
+	u, err := user.Lookup(config.AppUser)
 	if err != nil {
-		return 0, 0, false, fmt.Errorf("looking up app user %q: %w", cfg.AppUser, err)
+		return 0, 0, false, fmt.Errorf("looking up app user %q: %w", config.AppUser, err)
 	}
 	uid, err = strconv.Atoi(u.Uid)
 	if err != nil {
@@ -581,8 +589,19 @@ func appOwner(cfg *config.Config) (uid, gid int, ok bool, err error) {
 	return uid, gid, true, nil
 }
 
-func chownTree(cfg *config.Config, path string) error {
-	uid, gid, ok, err := appOwner(cfg)
+// ChownApp changes ownership of path to the app runtime user.
+func ChownApp(cfg *config.Config, path string) error {
+	uid, gid, ok, err := appOwner()
+	if err != nil || !ok {
+		return err
+	}
+
+	return os.Lchown(path, uid, gid)
+}
+
+// ChownAppTree recursively changes ownership of path to the app runtime user.
+func ChownAppTree(cfg *config.Config, path string) error {
+	uid, gid, ok, err := appOwner()
 	if err != nil || !ok {
 		return err
 	}
@@ -597,13 +616,37 @@ func chownTree(cfg *config.Config, path string) error {
 	})
 }
 
-func chownFile(cfg *config.Config, path string) error {
-	uid, gid, ok, err := appOwner(cfg)
-	if err != nil || !ok {
+// SealRelease makes release files root-owned and read-only for the app runtime user.
+func SealRelease(cfg *config.Config, release string) error {
+	_, gid, ok, err := appOwner()
+	if err != nil {
 		return err
 	}
-
-	return os.Lchown(path, uid, gid)
+	return filepath.WalkDir(release, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			if ok {
+				return os.Lchown(path, 0, gid)
+			}
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if ok {
+			if err := os.Lchown(path, 0, gid); err != nil {
+				return err
+			}
+		}
+		mode := os.FileMode(0o644)
+		if entry.IsDir() || info.Mode().Perm()&0o111 != 0 {
+			mode = 0o755
+		}
+		return os.Chmod(path, mode)
+	})
 }
 
 func splitListen(listen string) (host, port string, err error) {

@@ -123,6 +123,43 @@ func TestEffectiveEnvForcesBindAddressAndMergesDefaults(t *testing.T) {
 	}
 }
 
+func TestAdminDomainRequiresPassword(t *testing.T) {
+	cfg := config.Default()
+	cfg.Domain = "admin.example.com"
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "admin_password") {
+		t.Fatalf("expected admin_password error, got %v", err)
+	}
+	cfg.AdminPassword = "secret"
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("unexpected validation error: %v", err)
+	}
+	cfg.Domain = ""
+	cfg.Listen = "0.0.0.0:9090"
+	cfg.AdminPassword = ""
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "admin_password") {
+		t.Fatalf("expected non-loopback admin_password error, got %v", err)
+	}
+	cfg.AdminPassword = "secret"
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("unexpected non-loopback validation error: %v", err)
+	}
+}
+
+func TestAppUserFieldRemovedFromConfig(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "goku.toml")
+	body := "root = \"" + dir + "\"\napp_user = \"www-data\"\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := config.Load(path); err != nil {
+		t.Fatalf("legacy app_user field should be ignored: %v", err)
+	}
+	if config.AppUser != "goku-app" {
+		t.Fatalf("runtime user = %q", config.AppUser)
+	}
+}
+
 func TestRemoveDeletesApp(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "goku.toml")

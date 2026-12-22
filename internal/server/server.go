@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"path/filepath"
 	"sort"
@@ -26,14 +27,27 @@ import (
 //go:embed web/index.html
 var indexHTML []byte
 
-const sessionCookie = "goku_session"
+const (
+	sessionCookie    = "goku_session"
+	sessionTTL       = 7 * 24 * time.Hour
+	loginWindow      = 15 * time.Minute
+	maxLoginFailures = 5
+)
+
+type loginBucket struct {
+	failures     int
+	windowStart  time.Time
+	blockedUntil time.Time
+}
 
 // Server is Goku's small management UI and API.
 type Server struct {
 	ConfigPath string
 
-	mu   sync.Mutex
-	jobs map[string]*Job
+	mu      sync.Mutex
+	jobs    map[string]*Job
+	loginMu sync.Mutex
+	logins  map[string]*loginBucket
 }
 
 // Job is one deploy run for an app.
@@ -89,7 +103,7 @@ func (j *Job) snapshot() Job {
 }
 
 func New(configPath string) *Server {
-	return &Server{ConfigPath: configPath, jobs: map[string]*Job{}}
+	return &Server{ConfigPath: configPath, jobs: map[string]*Job{}, logins: map[string]*loginBucket{}}
 }
 
 func (s *Server) Handler() http.Handler {
@@ -154,20 +168,88 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	ip := clientIP(r)
+	if s.loginBlocked(ip) {
+		w.Header().Set("Retry-After", strconv.Itoa(int(loginWindow.Seconds())))
+		writeError(w, http.StatusTooManyRequests, "too many failed login attempts")
+		return
+	}
 	if cfg.AdminPassword == "" || subtle.ConstantTimeCompare([]byte(body.Password), []byte(cfg.AdminPassword)) != 1 {
+		s.recordLoginFailure(ip)
 		writeError(w, http.StatusUnauthorized, "invalid password")
 		return
 	}
+	s.clearLoginFailures(ip)
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookie,
 		Value:    makeSessionToken(cfg.AdminPassword),
 		Path:     "/",
-		MaxAge:   30 * 24 * 60 * 60,
+		MaxAge:   int(sessionTTL.Seconds()),
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 		Secure:   isHTTPS(r),
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	remote := net.ParseIP(host)
+	if remote != nil && remote.IsLoopback() {
+		if forwarded := r.Header.Get("X-Forwarded-For"); forwarded != "" {
+			if first, _, ok := strings.Cut(forwarded, ","); ok {
+				forwarded = first
+			}
+			if ip := strings.TrimSpace(forwarded); ip != "" {
+				return ip
+			}
+		}
+	}
+
+	return host
+}
+
+func (s *Server) loginBlocked(ip string) bool {
+	s.loginMu.Lock()
+	defer s.loginMu.Unlock()
+	b := s.logins[ip]
+	if b == nil {
+		return false
+	}
+	now := time.Now()
+	if !b.blockedUntil.IsZero() && now.Before(b.blockedUntil) {
+		return true
+	}
+	if now.Sub(b.windowStart) > loginWindow {
+		delete(s.logins, ip)
+	}
+
+	return false
+}
+
+func (s *Server) recordLoginFailure(ip string) {
+	s.loginMu.Lock()
+	defer s.loginMu.Unlock()
+	now := time.Now()
+	b := s.logins[ip]
+	if b == nil || now.Sub(b.windowStart) > loginWindow {
+		b = &loginBucket{windowStart: now}
+		s.logins[ip] = b
+	}
+	b.failures++
+	if b.failures >= maxLoginFailures {
+		b.blockedUntil = now.Add(loginWindow)
+		b.failures = 0
+	}
+}
+
+func (s *Server) clearLoginFailures(ip string) {
+	s.loginMu.Lock()
+	defer s.loginMu.Unlock()
+	delete(s.logins, ip)
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, _ *http.Request) {
@@ -203,7 +285,7 @@ func (s *Server) isAuthenticated(r *http.Request, cfg *config.Config) bool {
 }
 
 func makeSessionToken(password string) string {
-	exp := time.Now().Add(30 * 24 * time.Hour).Unix()
+	exp := time.Now().Add(sessionTTL).Unix()
 	payload := strconv.FormatInt(exp, 10)
 	mac := hmac.New(sha256.New, sessionKey(password))
 	mac.Write([]byte(payload))
@@ -245,7 +327,6 @@ type appView struct {
 	Services      []string          `json:"services"`
 	Env           map[string]string `json:"env"`
 	WebhookSecret string            `json:"webhook_secret"`
-	SSHKey        string            `json:"ssh_key"`
 	Current       string            `json:"current"`
 	Status        map[string]string `json:"status"`
 	Deploy        *Job              `json:"deploy,omitempty"`
@@ -262,7 +343,6 @@ func (s *Server) appView(cfg *config.Config, app *config.App) appView {
 		Services:      app.Services,
 		Env:           app.Env,
 		WebhookSecret: app.WebhookSecret,
-		SSHKey:        app.SSHKey,
 		Status:        system.SystemStatus(context.Background(), cfg, app),
 	}
 	if view.Env == nil {
@@ -310,7 +390,6 @@ type appInput struct {
 	Services      []string          `json:"services"`
 	Env           map[string]string `json:"env"`
 	WebhookSecret string            `json:"webhook_secret"`
-	SSHKey        string            `json:"ssh_key"`
 }
 
 func (in appInput) app(name string) *config.App {
@@ -324,7 +403,6 @@ func (in appInput) app(name string) *config.App {
 		Services:      in.Services,
 		Env:           cleanEnv(in.Env),
 		WebhookSecret: strings.TrimSpace(in.WebhookSecret),
-		SSHKey:        strings.TrimSpace(in.SSHKey),
 	}
 }
 

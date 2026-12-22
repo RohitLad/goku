@@ -108,6 +108,12 @@ func TestDeploySSRBuildsBundleAndCopiesRuntimeArtifacts(t *testing.T) {
 			t.Fatalf("missing release/%s: %v", path, err)
 		}
 	}
+	if _, err := os.Stat(filepath.Join(cfg.AppDir("demo"), "node_modules")); !os.IsNotExist(err) {
+		t.Fatalf("build wrote into apps checkout instead of build workspace: %v", err)
+	}
+	if entries, err := os.ReadDir(filepath.Join(cfg.CacheDir(), "build")); err != nil || len(entries) != 0 {
+		t.Fatalf("build workspace not cleaned up: entries=%v err=%v", entries, err)
+	}
 }
 
 func TestDeploySSRFailsWhenBundleMissing(t *testing.T) {

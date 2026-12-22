@@ -21,7 +21,7 @@ const (
 	DefaultRoot      = "/srv/goku"
 	DefaultConfig    = "/srv/goku/goku.toml"
 	DefaultListen    = "127.0.0.1:9090"
-	DefaultAppUser   = "www-data"
+	AppUser          = "goku-app"
 	DefaultGoVersion = "1.27.4"
 	DefaultNodeMajor = "24"
 	FirstAppPort     = 8100
@@ -52,7 +52,6 @@ type Config struct {
 	Listen         string          `toml:"listen"`
 	Domain         string          `toml:"domain"`
 	AdminPassword  string          `toml:"admin_password"`
-	AppUser        string          `toml:"app_user"`
 	GoVersion      string          `toml:"go_version"`
 	NodeMajor      string          `toml:"node_major"`
 	ManageFirewall *bool           `toml:"manage_firewall"`
@@ -75,14 +74,12 @@ type App struct {
 	Services      []string          `toml:"services"`
 	Env           map[string]string `toml:"env"`
 	WebhookSecret string            `toml:"webhook_secret"`
-	SSHKey        string            `toml:"ssh_key"`
 }
 
 func Default() *Config {
 	return &Config{
 		Root:      DefaultRoot,
 		Listen:    DefaultListen,
-		AppUser:   DefaultAppUser,
 		GoVersion: DefaultGoVersion,
 		NodeMajor: DefaultNodeMajor,
 		Apps:      map[string]*App{},
@@ -131,9 +128,6 @@ func (c *Config) fillDefaults() {
 	}
 	if c.Listen == "" {
 		c.Listen = DefaultListen
-	}
-	if c.AppUser == "" {
-		c.AppUser = DefaultAppUser
 	}
 	if c.GoVersion == "" {
 		c.GoVersion = DefaultGoVersion
@@ -205,12 +199,27 @@ func Save(path string, cfg *Config) error {
 }
 
 // Validate checks the server settings and every app.
+func isLoopbackHost(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
 func (c *Config) Validate() error {
-	if _, _, err := net.SplitHostPort(c.Listen); err != nil {
+	host, _, err := net.SplitHostPort(c.Listen)
+	if err != nil {
 		return fmt.Errorf("invalid listen address %q: %w", c.Listen, err)
+	}
+	if !isLoopbackHost(host) && strings.TrimSpace(c.AdminPassword) == "" {
+		return errors.New("admin_password is required when listen is not loopback")
 	}
 	if c.Domain != "" && !domainPattern.MatchString(c.Domain) {
 		return fmt.Errorf("invalid admin domain %q", c.Domain)
+	}
+	if c.Domain != "" && strings.TrimSpace(c.AdminPassword) == "" {
+		return errors.New("admin_password is required when domain is set")
 	}
 	domains := map[string]string{}
 	if c.Domain != "" {
@@ -589,6 +598,18 @@ func (c *Config) EnvFile(name string) string {
 
 func (c *Config) CacheDir() string {
 	return filepath.Join(c.Root, "cache")
+}
+
+func (c *Config) SSHDir() string {
+	return filepath.Join(c.Root, "ssh")
+}
+
+func (c *Config) SSHKeyPath() string {
+	return filepath.Join(c.SSHDir(), "id_ed25519")
+}
+
+func (c *Config) SSHKnownHostsPath() string {
+	return filepath.Join(c.SSHDir(), "known_hosts")
 }
 
 // GenerateAPPKey returns a Laravel-style APP_KEY.
