@@ -3,6 +3,11 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/RohitLad/goku/main/install.sh | sudo bash
 #
+# To install a branch or tag:
+#
+#   curl -fsSL https://raw.githubusercontent.com/RohitLad/goku/secure-runtime/install.sh \
+#     | sudo env GOKU_REF=secure-runtime bash
+#
 # Installs build prerequisites, downloads and builds Goku on the server for its
 # own CPU architecture, then runs `goku install` (which installs Caddy, Go, Node,
 # systemd units, and cron).
@@ -35,13 +40,28 @@ if ! command -v curl >/dev/null 2>&1 || ! command -v tar >/dev/null 2>&1; then
     fi
 fi
 
+ref="${GOKU_REF:-main}"
+case "$ref" in
+    *[!A-Za-z0-9._/-]*|*..*|/*)
+        echo "install: invalid GOKU_REF: ${ref}" >&2
+        exit 1
+        ;;
+esac
+
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-echo "Downloading Goku source..."
-curl -fsSL "https://github.com/RohitLad/goku/archive/refs/heads/main.tar.gz" -o "${tmp}/goku.tar.gz"
+echo "Downloading Goku source (${ref})..."
+if ! curl -fsSL "https://github.com/RohitLad/goku/archive/refs/heads/${ref}.tar.gz" -o "${tmp}/goku.tar.gz"; then
+    echo "Branch ${ref} not found; trying tag..."
+    curl -fsSL "https://github.com/RohitLad/goku/archive/refs/tags/${ref}.tar.gz" -o "${tmp}/goku.tar.gz"
+fi
 tar -xzf "${tmp}/goku.tar.gz" -C "${tmp}"
-src="${tmp}/goku-main"
+src=$(find "${tmp}" -mindepth 1 -maxdepth 1 -type d | head -n 1)
+if [ -z "$src" ] || [ ! -f "${src}/go.mod" ]; then
+    echo "install: extracted source is missing go.mod" >&2
+    exit 1
+fi
 
 if ! command -v go >/dev/null 2>&1 && [ ! -x /usr/local/go/bin/go ]; then
     version=$(sed -n 's/^toolchain go//p' "${src}/go.mod" | head -n 1)
