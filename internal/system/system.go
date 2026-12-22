@@ -224,23 +224,48 @@ func RemoveApp(ctx context.Context, cfg *config.Config, name string, log func(st
 
 // ReconcileCaddy writes or removes the app's Caddy fragment and reloads Caddy.
 func ReconcileCaddy(ctx context.Context, cfg *config.Config, app *config.App, log func(string)) error {
-	path := filepath.Join(CaddyAppsDir, app.Name+".caddy")
+	if err := writeAppCaddy(CaddyAppsDir, cfg, app); err != nil {
+		return err
+	}
+
+	return ReloadCaddy(ctx, log)
+}
+
+func writeAppCaddy(dir string, cfg *config.Config, app *config.App) error {
+	path := filepath.Join(dir, app.Name+".caddy")
 	if app.HasService(config.ServiceWeb) && app.Domain != "" {
-		if err := os.MkdirAll(CaddyAppsDir, 0o755); err != nil {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err
 		}
 		body, err := renderAppCaddy(cfg, app)
 		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
-			return err
-		}
-	} else {
-		_ = os.Remove(path)
+		return os.WriteFile(path, []byte(body), 0o644)
 	}
 
-	return ReloadCaddy(ctx, log)
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+
+	return nil
+}
+
+func writeAllAppCaddy(cfg *config.Config) error {
+	names := make([]string, 0, len(cfg.Apps))
+	for name, app := range cfg.Apps {
+		if app != nil {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if err := writeAppCaddy(CaddyAppsDir, cfg, cfg.Apps[name]); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+
+	return nil
 }
 
 func renderAppCaddy(cfg *config.Config, app *config.App) (string, error) {

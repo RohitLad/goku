@@ -64,6 +64,30 @@ func TestRenderAppCaddyRoutesGitHubWebhooksToAdminServer(t *testing.T) {
 	}
 }
 
+func TestWriteAppCaddyCreatesAndRemovesFragment(t *testing.T) {
+	cfg := config.Default()
+	cfg.Listen = "127.0.0.1:9090"
+	dir := t.TempDir()
+	app := &config.App{Name: "demo", Domain: "demo.example.com", Port: 8100, Services: []string{"web"}}
+	if err := writeAppCaddy(dir, cfg, app); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "demo.caddy"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "handle /hooks/github/*") || !strings.Contains(string(data), "reverse_proxy 127.0.0.1:9090") {
+		t.Fatalf("fragment = %q", data)
+	}
+	app.Services = []string{"queue"}
+	if err := writeAppCaddy(dir, cfg, app); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "demo.caddy")); !os.IsNotExist(err) {
+		t.Fatalf("fragment should be removed: %v", err)
+	}
+}
+
 func TestSealReleaseRemovesGroupAndOtherWrite(t *testing.T) {
 	cfg := config.Default()
 	cfg.Root = t.TempDir()

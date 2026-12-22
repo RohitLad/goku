@@ -76,6 +76,9 @@ func Install(ctx context.Context, cfg *config.Config, configPath string, log fun
 	if err := WriteAdminCaddy(cfg, log); err != nil {
 		return err
 	}
+	if err := writeAllAppCaddy(cfg); err != nil {
+		return fmt.Errorf("writing app Caddy routes: %w", err)
+	}
 	ensureFirewall(ctx, cfg, log)
 	runIgnored(ctx, log, "systemctl", "daemon-reload")
 	runIgnored(ctx, log, "systemctl", "enable", "--now", "cron")
