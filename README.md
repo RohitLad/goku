@@ -98,7 +98,12 @@ apt-get update && apt-get install -y curl ca-certificates
 curl -fsSL https://raw.githubusercontent.com/RohitLad/goku/main/install.sh | sudo bash
 ```
 
-`install.sh` downloads the Goku source, installs Go for the server architecture if needed, builds `goku` on the server, installs `/usr/local/bin/goku`, and runs `goku install`.
+`install.sh` downloads the Goku source, installs Go for the server architecture if needed, builds `goku` on the server, installs `/usr/local/bin/goku`, and runs `goku install`. To install a specific branch or tag, pass `GOKU_REF`:
+
+```shell
+curl -fsSL https://raw.githubusercontent.com/RohitLad/goku/main/install.sh \
+  | sudo env GOKU_REF=v0.1.0 bash
+```
 
 `goku install` then:
 

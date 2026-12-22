@@ -3,10 +3,10 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/RohitLad/goku/main/install.sh | sudo bash
 #
-# To install a branch or tag:
+# To install a specific branch or tag:
 #
-#   curl -fsSL https://raw.githubusercontent.com/RohitLad/goku/secure-runtime/install.sh \
-#     | sudo env GOKU_REF=secure-runtime bash
+#   curl -fsSL https://raw.githubusercontent.com/RohitLad/goku/main/install.sh \
+#     | sudo env GOKU_REF=v0.1.0 bash
 #
 # Installs build prerequisites, downloads and builds Goku on the server for its
 # own CPU architecture, then runs `goku install` (which installs Caddy, Go, Node,
