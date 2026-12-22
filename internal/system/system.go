@@ -229,7 +229,10 @@ func ReconcileCaddy(ctx context.Context, cfg *config.Config, app *config.App, lo
 		if err := os.MkdirAll(CaddyAppsDir, 0o755); err != nil {
 			return err
 		}
-		body := fmt.Sprintf("%s {\n    reverse_proxy 127.0.0.1:%d\n}\n", app.Domain, app.Port)
+		body, err := renderAppCaddy(cfg, app)
+		if err != nil {
+			return err
+		}
 		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
 			return err
 		}
@@ -238,6 +241,23 @@ func ReconcileCaddy(ctx context.Context, cfg *config.Config, app *config.App, lo
 	}
 
 	return ReloadCaddy(ctx, log)
+}
+
+func renderAppCaddy(cfg *config.Config, app *config.App) (string, error) {
+	_, adminPort, err := splitListen(cfg.Listen)
+	if err != nil {
+		return "", err
+	}
+
+	return fmt.Sprintf(`%s {
+    handle /hooks/github/* {
+        reverse_proxy 127.0.0.1:%s
+    }
+    handle {
+        reverse_proxy 127.0.0.1:%d
+    }
+}
+`, app.Domain, adminPort, app.Port), nil
 }
 
 // WriteAdminCaddy updates Goku's own admin domain fragment.

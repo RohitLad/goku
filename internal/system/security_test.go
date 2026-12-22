@@ -44,6 +44,26 @@ func TestRenderUnitsUseGokuAppAndHardening(t *testing.T) {
 	}
 }
 
+func TestRenderAppCaddyRoutesGitHubWebhooksToAdminServer(t *testing.T) {
+	cfg := config.Default()
+	cfg.Listen = "127.0.0.1:9090"
+	app := &config.App{Name: "demo", Domain: "demo.example.com", Port: 8100}
+	body, err := renderAppCaddy(cfg, app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"demo.example.com {",
+		"handle /hooks/github/* {",
+		"reverse_proxy 127.0.0.1:9090",
+		"reverse_proxy 127.0.0.1:8100",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("caddy fragment missing %q:\n%s", want, body)
+		}
+	}
+}
+
 func TestSealReleaseRemovesGroupAndOtherWrite(t *testing.T) {
 	cfg := config.Default()
 	cfg.Root = t.TempDir()
