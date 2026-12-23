@@ -392,6 +392,9 @@ func (s *Server) appView(cfg *config.Config, app *config.App) appView {
 	s.mu.Unlock()
 	if job != nil {
 		snap := job.snapshot()
+		// Keep the app list lightweight; full deploy logs are served by
+		// GET /api/apps/{name}/deploy.
+		snap.Lines = nil
 		view.Deploy = &snap
 	}
 

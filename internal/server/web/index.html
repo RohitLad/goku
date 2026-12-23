@@ -200,7 +200,7 @@
 <div id="toast-root"></div>
 
 <script>
-const state = { apps: [], root: '', passwordSet: false, pollTimers: {} };
+const state = { apps: [], root: '', passwordSet: false, pollTimers: {}, appsPollTimer: null };
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({
@@ -235,6 +235,7 @@ async function api(path, options = {}) {
 function showLogin() {
   $('#app').classList.add('hidden');
   $('#login').classList.remove('hidden');
+  clearTimeout(state.appsPollTimer);
   closeModal();
   setTimeout(() => $('#login-password')?.focus(), 50);
 }
@@ -268,7 +269,23 @@ async function loadApps({ quiet = false } = {}) {
     renderApps();
   } catch (err) {
     if (!quiet && err.message !== 'Login required') toast(err.message, true);
+  } finally {
+    scheduleAppsPoll();
   }
+}
+
+function scheduleAppsPoll() {
+  clearTimeout(state.appsPollTimer);
+  state.appsPollTimer = null;
+  if ($('#app').classList.contains('hidden') || document.hidden) return;
+  const deploying = state.apps.some((app) => app.deploy?.status === 'running');
+  state.appsPollTimer = setTimeout(() => {
+    if (document.hidden || $('#app').classList.contains('hidden')) {
+      scheduleAppsPoll();
+      return;
+    }
+    loadApps({ quiet: true });
+  }, deploying ? 1000 : 5000);
 }
 
 function statusClass(value) {
@@ -312,6 +329,7 @@ function renderApps() {
         <div class="actions">
           <button class="primary small" data-action="deploy" ${deployRunning ? 'disabled' : ''}>${deployRunning ? 'Deploying…' : 'Deploy'}</button>
           <button class="small" data-action="restart">Restart</button>
+          ${app.deploy ? '<button class="small" data-action="deploy-log">Deploy log</button>' : ''}
           <button class="small" data-action="logs">Logs</button>
           <button class="small" data-action="edit">Edit</button>
           <button class="small danger" data-action="delete">Delete</button>
@@ -326,6 +344,7 @@ function renderApps() {
       const action = btn.dataset.action;
       if (action === 'deploy') deployApp(app);
       if (action === 'restart') restartApp(app);
+      if (action === 'deploy-log') openLogs(app, 'deploy');
       if (action === 'logs') openLogs(app);
       if (action === 'edit') openAppForm(app);
       if (action === 'delete') deleteApp(app);
@@ -576,10 +595,13 @@ async function deleteApp(app) {
   }
 }
 
-function openLogs(app) {
-  const roles = ['web', 'queue', 'scheduler', 'ssr'].filter((role) => app.services.includes(role));
-  if (!roles.length) { toast('No services selected', true); return; }
-  let active = roles[0];
+function openLogs(app, initialRole = null) {
+  const serviceRoles = ['web', 'queue', 'scheduler', 'ssr'].filter((role) => app.services.includes(role));
+  const roles = ['deploy', ...serviceRoles];
+  const preferred = initialRole && roles.includes(initialRole)
+    ? initialRole
+    : (app.deploy?.status === 'running' ? 'deploy' : (serviceRoles[0] || 'deploy'));
+  let active = preferred;
   const tabs = roles.map((role) => `<button class="small ${role === active ? 'active' : ''}" data-role="${role}">${role}</button>`).join('');
   const modal = openModal({
     title: `Logs · ${app.name}`,
@@ -588,12 +610,58 @@ function openLogs(app) {
     wide: true
   });
   const pre = $('#app-log', modal);
+  const clearBtn = $('#clear-log', modal);
+  let deployTimer = null;
+  const stopDeployTimer = () => {
+    if (deployTimer) {
+      clearInterval(deployTimer);
+      deployTimer = null;
+    }
+  };
+  const scroll = () => { pre.scrollTop = pre.scrollHeight; };
+  const renderDeploy = (job) => {
+    if (!job) { pre.textContent = '(no deploy logs yet)'; return; }
+    pre.textContent = (job.lines || []).join('\n') || (job.status === 'running' ? 'Starting…' : '(no deploy logs)');
+    scroll();
+  };
   const load = async () => {
+    stopDeployTimer();
+    clearBtn.style.display = active === 'deploy' ? 'none' : '';
     pre.textContent = 'Loading…';
+    if (active === 'deploy') {
+      try {
+        const job = await api(`/api/apps/${encodeURIComponent(app.name)}/deploy`);
+        if (!pre.isConnected || active !== 'deploy') return;
+        renderDeploy(job);
+        if (job?.status === 'running') {
+          deployTimer = setInterval(async () => {
+            if (!pre.isConnected || active !== 'deploy') { stopDeployTimer(); return; }
+            try {
+              const latest = await api(`/api/apps/${encodeURIComponent(app.name)}/deploy`);
+              if (!pre.isConnected || active !== 'deploy') return;
+              renderDeploy(latest);
+              if (!latest || latest.status !== 'running') {
+                stopDeployTimer();
+                await loadApps({ quiet: true });
+                if (latest?.status === 'failed') toast(`Deploy failed: ${latest.error}`, true);
+                if (latest?.status === 'done') toast('Deploy complete');
+              }
+            } catch (err) {
+              stopDeployTimer();
+              toast(err.message, true);
+            }
+          }, 800);
+        }
+      } catch (err) {
+        pre.textContent = err.message;
+      }
+      return;
+    }
     try {
       const data = await api(`/api/apps/${encodeURIComponent(app.name)}/logs?role=${encodeURIComponent(active)}&lines=300`);
+      if (!pre.isConnected || active === 'deploy') return;
       pre.textContent = data.logs || '(no logs yet)';
-      pre.scrollTop = pre.scrollHeight;
+      scroll();
     } catch (err) {
       pre.textContent = err.message;
     }
@@ -606,7 +674,8 @@ function openLogs(app) {
     });
   });
   $('#reload-log', modal).addEventListener('click', load);
-  $('#clear-log', modal).addEventListener('click', async () => {
+  clearBtn.addEventListener('click', async () => {
+    if (active === 'deploy') return;
     if (!confirm(`Clear ${active} logs for ${app.name}?`)) return;
     try {
       await api(`/api/apps/${encodeURIComponent(app.name)}/logs?role=${encodeURIComponent(active)}`, { method: 'DELETE' });
@@ -638,6 +707,9 @@ $('#logout-btn').addEventListener('click', async () => {
 });
 $('#refresh-btn').addEventListener('click', () => loadApps());
 $('#add-btn').addEventListener('click', () => openAppForm());
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && !$('#app').classList.contains('hidden')) loadApps({ quiet: true });
+});
 
 boot();
 </script>
